@@ -26,6 +26,7 @@ object Overpass {
         conn.readTimeout = timeoutMs
         conn.setRequestProperty("User-Agent", "BlitzerOSM/1.0 (personal Android app)")
         conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+        conn.setRequestProperty("Accept", "application/json, */*")
         val body = "data=" + URLEncoder.encode(query, "UTF-8")
         conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         val code = conn.responseCode
@@ -41,6 +42,11 @@ object Overpass {
         }
         val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         conn.disconnect()
+        if (!text.trimStart().startsWith("{")) {
+            // Overpass zwraca błędy jako HTML/XML
+            val err = Regex("Error</strong>:\\s*([^<]{0,80})").find(text)?.groupValues?.get(1)
+            throw IOException("błąd serwera" + (err?.let { ": " + it.trim() } ?: ""))
+        }
         return text
     }
 

@@ -4,6 +4,8 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+  schedule:
+    - cron: "23 2 1 * *"   # 1. dnia miesiąca – świeża baza fotoradarów
 
 permissions:
   contents: write
@@ -41,6 +43,24 @@ jobs:
           echo "vosk-model-small-pl-0.22" > app/src/main/assets/model-pl/uuid
           rm model.zip
 
+      - name: Previous camera DB
+        run: |
+          (git fetch -q origin data --depth 1 && git show origin/data:cameras.json > prev.json) || echo "[]" > prev.json
+
+      - name: Build camera DB (OSM + MapAtlas)
+        run: python3 tools/build_cameras.py
+
+      - name: Save camera DB to branch "data"
+        run: |
+          mkdir -p /tmp/data
+          cp app/src/main/assets/cameras.json app/src/main/assets/cameras_info.txt /tmp/data/
+          cd /tmp/data
+          git init -q
+          git checkout -q -b data
+          git add .
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "camera data"
+          git push -qf "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" data
+
       - name: Build
         run: |
           set -o pipefail
@@ -73,4 +93,4 @@ jobs:
           gh release delete latest -y --cleanup-tag || true
           gh release create latest blitzer-osm.apk \
             --title "Blitzer OSM – wersja ${GITHUB_RUN_NUMBER}" \
-            --notes "Pobierz blitzer-osm.apk na telefon i zainstaluj. Zbudowano z commita ${GITHUB_SHA::7}."
+            --notes "Pobierz blitzer-osm.apk na telefon i zainstaluj. $(cat app/src/main/assets/cameras_info.txt)"

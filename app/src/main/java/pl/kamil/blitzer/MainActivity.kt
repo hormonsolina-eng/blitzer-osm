@@ -269,7 +269,7 @@ class MainActivity : Activity() {
             row.addView(cb)
         }
         db.addView(row)
-        db.addView(flatButton("⬇   Pobierz / zaktualizuj bazę") { downloadDb() })
+        db.addView(flatButton("⬇   Pobierz ręcznie z OSM (zaznaczone kraje)") { downloadDb() })
 
         // Ustawienia
         val set = card(root, "Ustawienia")
@@ -361,7 +361,9 @@ class MainActivity : Activity() {
         dbStatusTv.text = when {
             downloadStatus.isNotBlank() -> downloadStatus
             CameraDb.loaded && CameraDb.osmCount == 0 -> "Baza pusta – zaznacz kraje i pobierz."
-            else -> "Aktualizuj raz w miesiącu."
+            else -> CameraDb.info.ifBlank { "Baza wbudowana w aplikację." } +
+                    "\nNowa baza przychodzi sama co miesiąc z nową wersją aplikacji. " +
+                    "Przycisk poniżej pobiera ręcznie z OSM (zapasowo)."
         }
 
         refreshReports()
@@ -512,7 +514,8 @@ class MainActivity : Activity() {
         }
         downloading = true
         Thread {
-            val all = ArrayList<Camera>()
+            // zachowaj inne kraje i punkty z MapAtlas (id >= 9e12)
+            val all = ArrayList(CameraDb.allDownloaded().filter { it.country !in list || it.id >= 9_000_000_000_000L })
             val errors = ArrayList<String>()
             for (c in list) {
                 downloadStatus = "Pobieram $c… (może potrwać 1–2 min)"
@@ -532,8 +535,8 @@ class MainActivity : Activity() {
                     }
                 }
                 if (!ok) {
-                    // zachowaj stare dane dla tego kraju
-                    all.addAll(oldFor(c))
+                    // zachowaj stare dane OSM dla tego kraju
+                    all.addAll(oldFor(c).filter { it.id < 9_000_000_000_000L })
                 }
             }
             if (all.isNotEmpty()) CameraDb.saveDownloaded(this, all)

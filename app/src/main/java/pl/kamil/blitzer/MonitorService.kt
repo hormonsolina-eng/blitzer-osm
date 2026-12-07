@@ -71,7 +71,7 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
     override fun onCreate() {
         super.onCreate()
         instance = this
-        matcher = RoadMatcher(exec)
+        matcher = RoadMatcher(this, exec)
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Blitzer OSM", NotificationManager.IMPORTANCE_LOW)

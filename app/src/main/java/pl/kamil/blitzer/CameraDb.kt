@@ -26,9 +26,29 @@ object CameraDb {
         synchronized(lock) {
             if (loaded) return
             val f = File(ctx.filesDir, FILE)
+            copyBundledIfNewer(ctx, f)
             downloaded = if (f.exists()) readFile(f) else emptyList()
             rebuild(ctx)
             loaded = true
+        }
+    }
+
+    @Volatile var info = ""
+
+    /** Baza wbudowana w APK (budowana co miesiąc na GitHubie) – kopiowana po każdej aktualizacji aplikacji. */
+    private fun copyBundledIfNewer(ctx: Context, f: File) {
+        try {
+            val vc = ctx.packageManager.getPackageInfo(ctx.packageName, 0).longVersionCode
+            val sp = ctx.getSharedPreferences("blitzer", Context.MODE_PRIVATE)
+            try {
+                info = ctx.assets.open("cameras_info.txt").bufferedReader().use { it.readText() }.trim()
+            } catch (_: Exception) {
+            }
+            if (!f.exists() || sp.getLong("bundled", -1L) != vc) {
+                ctx.assets.open("cameras.json").use { inp -> f.outputStream().use { inp.copyTo(it) } }
+                sp.edit().putLong("bundled", vc).apply()
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -62,6 +82,8 @@ object CameraDb {
             loaded = true
         }
     }
+
+    fun allDownloaded(): List<Camera> = synchronized(lock) { ArrayList(downloaded) }
 
     fun downloadedFor(country: String): List<Camera> =
         synchronized(lock) { downloaded.filter { it.country == country } }

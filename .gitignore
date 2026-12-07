@@ -7,3 +7,6 @@ local.properties
 app/src/main/assets/model-pl/
 build.log
 errors.txt
+app/src/main/assets/cameras.json
+app/src/main/assets/cameras_info.txt
+prev.json
