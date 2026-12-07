@@ -44,6 +44,7 @@ object LiveState {
     @Volatile var gps = "brak"
     @Volatile var speedKmh = 0.0
     @Volatile var limit: Int? = null
+    @Volatile var over = false
     @Volatile var limitInfo = ""
     @Volatile var road = ""
     @Volatile var roadError: String? = null

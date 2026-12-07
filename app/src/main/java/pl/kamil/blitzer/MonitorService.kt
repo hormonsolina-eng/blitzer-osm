@@ -37,6 +37,8 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
         const val ACTION_STOP = "pl.kamil.blitzer.STOP"
         const val ACTION_ADD = "pl.kamil.blitzer.ADD"
         const val WARN_DIST = 500.0
+        const val NEAR_DIST = 100.0
+        const val MOTORWAY_MAX = 85.0
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -52,6 +54,7 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
     private var lastLoc: Location? = null
     private var lastHeading: Double? = null
     private val warned = HashMap<Long, Long>()
+    private val warnedNear = HashMap<Long, Long>()
     private var overCount = 0
     private var lastOverAlert = 0L
     private var lastNotif = 0L
@@ -121,6 +124,7 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
     override fun onDestroy() {
         LiveState.running = false
         LiveState.roadError = null
+        LiveState.over = false
         LiveState.voice = "wyłączone"
         try { lm.removeUpdates(this) } catch (_: Exception) {}
         voice?.stop()
@@ -208,16 +212,18 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
         LiveState.roadError = matcher.lastError
         LiveState.country = country ?: "?"
 
-        // Przekroczenie prędkości
-        val tol = Prefs.tolerance(this)
-        if (limit != null && speedKmh > limit + tol) overCount++ else overCount = 0
+        // Przekroczenie prędkości – tylko na autostradzie i powyżej 85 km/h
+        val onMotorway = way?.highway == "motorway"
+        val over = onMotorway && speedKmh > MOTORWAY_MAX
+        LiveState.over = over
+        if (over) overCount++ else overCount = 0
         if (overCount >= 3 && now - lastOverAlert > 20_000) {
             lastOverAlert = now
             beep(1)
-            speak("Za szybko. Limit $limit.")
+            speak("Za szybko.")
         }
 
-        // Fotoradary przed Tobą
+        // Fotoradary przed Tobą: 500 m – dźwięk + komunikat, 100 m – sam dźwięk
         var nearestD = Double.MAX_VALUE
         var nearestTxt = "—"
         for (c in CameraDb.nearby(lat, lon)) {
@@ -231,19 +237,25 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
                 nearestTxt = "${d.roundToInt()} m" + (c.maxspeed?.let { ", znak $it" } ?: "") +
                         if (c.id < 0) " (Twój)" else ""
             }
-            val w = warned[c.id]
-            if (d <= WARN_DIST && (w == null || now - w > 10 * 60_000)) {
+            val w500 = warned[c.id]
+            if (d <= WARN_DIST && d > NEAR_DIST && (w500 == null || now - w500 > 10 * 60_000)) {
                 warned[c.id] = now
                 val lim = listOfNotNull(c.maxspeed, limit).minOrNull()
-                val meters = ((d / 50).roundToInt() * 50).coerceAtLeast(50)
                 beep(2)
                 handler.postDelayed({
-                    speak("Fotoradar za $meters metrów." + (lim?.let { " Limit $it." } ?: ""))
+                    speak("Fotoradar." + (lim?.let { " Limit $it." } ?: ""))
                 }, 800)
+            }
+            val w100 = warnedNear[c.id]
+            if (d <= NEAR_DIST && (w100 == null || now - w100 > 10 * 60_000)) {
+                warnedNear[c.id] = now
+                warned[c.id] = now
+                beep(3)
             }
         }
         LiveState.nearest = nearestTxt
         if (warned.size > 200) warned.entries.removeAll { now - it.value > 15 * 60_000 }
+        if (warnedNear.size > 200) warnedNear.entries.removeAll { now - it.value > 15 * 60_000 }
 
         if (now - lastNotif > 5000) {
             lastNotif = now
@@ -284,6 +296,7 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
         )
         Reports.add(this, r)
         warned[-r.id] = System.currentTimeMillis() // nie ostrzegaj o właśnie dodanym
+        warnedNear[-r.id] = System.currentTimeMillis()
         lastAddedId = r.id
         lastAddedAt = System.currentTimeMillis()
         speak("Dodano fotoradar" + (maxspeed?.let { " $it" } ?: "") + ".")

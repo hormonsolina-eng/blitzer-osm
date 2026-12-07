@@ -274,9 +274,10 @@ class MainActivity : Activity() {
         set.addView(flatButton("🔊   Test dźwięku") { testSound() })
         set.addView(flatButton("🔋   Wyłącz oszczędzanie baterii") { askBattery() })
         val note = text(
-            "Limity dla ciężarówki pow. 7,5 t: DE 60 poza miastem, 80 autostrada i Kraftfahrstraße; " +
-                    "PL 70/80; CZ 80; AT 70/80. Zawsze niższa wartość, jeśli w OSM jest znak. " +
-                    "Dane mogą być niepełne – decyduje znak na drodze.", 12f, MUTED
+            "Ostrzeżenia: fotoradar 500 m przed – dźwięk i komunikat, 100 m przed – sam dźwięk. " +
+                    "Przekroczenie prędkości tylko na autostradzie powyżej 85 km/h. " +
+                    "Limit na ekranie: ciężarówka pow. 7,5 t (DE 60/80, PL 70/80, CZ 80, AT 70/80) " +
+                    "lub niższy znak z OSM. Dane mogą być niepełne – decyduje znak na drodze.", 12f, MUTED
         )
         note.layoutParams = lp(10)
         set.addView(note)
@@ -311,7 +312,7 @@ class MainActivity : Activity() {
         if (running) {
             val speed = LiveState.speedKmh.roundToInt()
             val lim = LiveState.limit
-            val over = lim != null && LiveState.speedKmh > lim + Prefs.tolerance(this)
+            val over = LiveState.over
             speedTv.text = "$speed"
             speedTv.setTextColor(if (over) RED else TEXT)
             signTv.text = lim?.toString() ?: "?"
@@ -597,7 +598,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Najpierw START", Toast.LENGTH_SHORT).show(); return
         }
         svc.beep(2)
-        handler.postDelayed({ svc.speak("Fotoradar za 500 metrów. Limit 60.") }, 800)
+        handler.postDelayed({ svc.speak("Fotoradar. Limit 60.") }, 800)
     }
 
     private fun askBattery() {
