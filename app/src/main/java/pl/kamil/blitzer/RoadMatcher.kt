@@ -14,24 +14,29 @@ class RoadMatcher(private val exec: ExecutorService) {
     @Volatile private var fetching = false
     @Volatile var lastError: String? = null
         private set
+    @Volatile private var failures = 0
 
     fun update(lat: Double, lon: Double, heading: Double?): Way? {
         val best = match(lat, lon, heading)
-        val farFromCenter = centerLat.isNaN() || Geo.dist(lat, lon, centerLat, centerLon) > 350
+        val farFromCenter = centerLat.isNaN() || Geo.dist(lat, lon, centerLat, centerLon) > 600
         val now = System.currentTimeMillis()
-        if ((farFromCenter || best == null) && !fetching && now - lastFetch > 12_000) {
+        // Przy błędach czekamy coraz dłużej: 20 s, 40 s, 80 s … maks. 2 min
+        val wait = minOf(120_000L, 20_000L shl minOf(failures, 3))
+        if ((farFromCenter || best == null) && !fetching && now - lastFetch > wait) {
             fetching = true
             lastFetch = now
             exec.execute {
                 try {
-                    val (w, c) = Overpass.roads(lat, lon, 500)
+                    val (w, c) = Overpass.roads(lat, lon, 1000)
                     ways = w
                     if (c != null) country = c
                     centerLat = lat
                     centerLon = lon
                     lastError = null
+                    failures = 0
                 } catch (e: Exception) {
                     lastError = e.message
+                    failures++
                 } finally {
                     fetching = false
                 }

@@ -6,8 +6,10 @@ import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
@@ -34,16 +36,36 @@ import kotlin.math.roundToInt
 
 class MainActivity : Activity() {
 
+    // Kolory
+    private val BG = Color.parseColor("#101214")
+    private val CARD = Color.parseColor("#1C1F23")
+    private val CARD2 = Color.parseColor("#262A30")
+    private val TEXT = Color.parseColor("#ECEFF1")
+    private val MUTED = Color.parseColor("#90A4AE")
+    private val RED = Color.parseColor("#E53935")
+    private val GREEN = Color.parseColor("#43A047")
+    private val AMBER = Color.parseColor("#FFB300")
+    private val BLUE = Color.parseColor("#1E88E5")
+
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var speedTv: TextView
-    private lateinit var limitTv: TextView
-    private lateinit var statusTv: TextView
+    private lateinit var unitTv: TextView
+    private lateinit var signTv: TextView
+    private lateinit var limitInfoTv: TextView
+    private lateinit var rowGps: TextView
+    private lateinit var rowRoad: TextView
+    private lateinit var rowCam: TextView
+    private lateinit var rowVoice: TextView
+    private lateinit var rowMsg: TextView
     private lateinit var dbTv: TextView
-    private lateinit var reportsTv: TextView
+    private lateinit var dbStatusTv: TextView
+    private lateinit var reportsBox: LinearLayout
+    private lateinit var reportsHeader: TextView
     private lateinit var startBtn: Button
     private val countryBoxes = LinkedHashMap<String, CheckBox>()
     @Volatile private var downloading = false
     @Volatile private var downloadStatus = ""
+    private var reportsSignature = ""
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -52,106 +74,229 @@ class MainActivity : Activity() {
         }
     }
 
+    // ---------- Pomocnicze elementy wyglądu ----------
+
     private fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
 
-    private fun button(text: String, onClick: () -> Unit): Button {
+    private fun rounded(color: Int, radiusDp: Int = 14, strokeColor: Int? = null, strokeDp: Int = 0): GradientDrawable {
+        val d = GradientDrawable()
+        d.setColor(color)
+        d.cornerRadius = dp(radiusDp).toFloat()
+        if (strokeColor != null) d.setStroke(dp(strokeDp), strokeColor)
+        return d
+    }
+
+    private fun lp(topDp: Int = 0, w: Int = LinearLayout.LayoutParams.MATCH_PARENT): LinearLayout.LayoutParams {
+        val p = LinearLayout.LayoutParams(w, LinearLayout.LayoutParams.WRAP_CONTENT)
+        p.topMargin = dp(topDp)
+        return p
+    }
+
+    private fun card(parent: LinearLayout, title: String? = null): LinearLayout {
+        val c = LinearLayout(this)
+        c.orientation = LinearLayout.VERTICAL
+        c.background = rounded(CARD, 18)
+        c.setPadding(dp(16), dp(14), dp(16), dp(14))
+        c.layoutParams = lp(12)
+        if (title != null) {
+            val t = text(title, 13f, MUTED, bold = true)
+            t.letterSpacing = 0.08f
+            t.text = title.uppercase()
+            c.addView(t)
+        }
+        parent.addView(c)
+        return c
+    }
+
+    private fun text(s: String, size: Float, color: Int = TEXT, bold: Boolean = false): TextView {
+        val t = TextView(this)
+        t.text = s
+        t.textSize = size
+        t.setTextColor(color)
+        if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+        return t
+    }
+
+    private fun infoRow(parent: LinearLayout, icon: String): TextView {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(0, dp(7), 0, dp(7))
+        val ic = text(icon, 18f)
+        ic.layoutParams = LinearLayout.LayoutParams(dp(34), LinearLayout.LayoutParams.WRAP_CONTENT)
+        val v = text("", 15.5f)
+        v.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        row.addView(ic)
+        row.addView(v)
+        parent.addView(row)
+        return v
+    }
+
+    private fun bigButton(label: String, color: Int, heightDp: Int = 64, onClick: () -> Unit): Button {
         val b = Button(this)
-        b.text = text
+        b.text = label
         b.isAllCaps = false
-        b.textSize = 17f
+        b.textSize = 19f
+        b.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+        b.setTextColor(Color.WHITE)
+        b.background = rounded(color, 16)
+        b.stateListAnimator = null
+        b.minHeight = dp(heightDp)
         b.setOnClickListener { onClick() }
-        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        lp.topMargin = dp(6)
-        b.layoutParams = lp
+        b.layoutParams = lp(10)
         return b
     }
 
-    private fun label(text: String, size: Float = 15f, bold: Boolean = false): TextView {
-        val t = TextView(this)
-        t.text = text
-        t.textSize = size
-        if (bold) t.setTypeface(t.typeface, Typeface.BOLD)
-        t.setPadding(0, dp(6), 0, dp(2))
-        return t
+    private fun flatButton(label: String, onClick: () -> Unit): Button {
+        val b = Button(this)
+        b.text = label
+        b.isAllCaps = false
+        b.textSize = 15.5f
+        b.setTextColor(TEXT)
+        b.background = rounded(CARD2, 12)
+        b.stateListAnimator = null
+        b.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        b.setPadding(dp(16), 0, dp(16), 0)
+        b.minHeight = dp(52)
+        b.setOnClickListener { onClick() }
+        b.layoutParams = lp(8)
+        return b
     }
+
+    private fun smallButton(label: String, color: Int, onClick: () -> Unit): TextView {
+        val b = text(label, 15f, Color.WHITE, bold = true)
+        b.gravity = Gravity.CENTER
+        b.background = rounded(color, 10)
+        val p = LinearLayout.LayoutParams(dp(46), dp(40))
+        p.leftMargin = dp(8)
+        b.layoutParams = p
+        b.setOnClickListener { onClick() }
+        return b
+    }
+
+    // ---------- Budowa ekranu ----------
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.statusBarColor = BG
+        window.navigationBarColor = BG
+        actionBar?.hide()
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
-        root.setPadding(dp(16), dp(16), dp(16), dp(32))
+        root.setPadding(dp(14), dp(10), dp(14), dp(40))
+        root.setBackgroundColor(BG)
 
-        speedTv = label("— km/h", 44f, true).also { it.gravity = Gravity.CENTER }
-        limitTv = label("limit: —", 26f, true).also { it.gravity = Gravity.CENTER }
-        statusTv = label("", 15f)
-        root.addView(speedTv)
-        root.addView(limitTv)
-        root.addView(statusTv)
+        // Nagłówek
+        val title = text("Blitzer OSM", 22f, TEXT, bold = true)
+        title.setPadding(dp(4), dp(6), 0, 0)
+        root.addView(title)
 
-        startBtn = button("▶ START") { toggleService() }
-        startBtn.textSize = 22f
+        // Prędkość + znak ograniczenia
+        val top = card(root)
+        val speedRow = LinearLayout(this)
+        speedRow.orientation = LinearLayout.HORIZONTAL
+        speedRow.gravity = Gravity.CENTER_VERTICAL
+        val speedCol = LinearLayout(this)
+        speedCol.orientation = LinearLayout.VERTICAL
+        speedCol.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        speedTv = text("—", 64f, TEXT, bold = true)
+        unitTv = text("km/h", 16f, MUTED)
+        speedCol.addView(speedTv)
+        speedCol.addView(unitTv)
+        signTv = text("?", 38f, Color.BLACK, bold = true)
+        signTv.gravity = Gravity.CENTER
+        val sign = GradientDrawable()
+        sign.shape = GradientDrawable.OVAL
+        sign.setColor(Color.WHITE)
+        sign.setStroke(dp(11), RED)
+        signTv.background = sign
+        signTv.layoutParams = LinearLayout.LayoutParams(dp(118), dp(118))
+        speedRow.addView(speedCol)
+        speedRow.addView(signTv)
+        top.addView(speedRow)
+        limitInfoTv = text("", 14f, MUTED)
+        limitInfoTv.gravity = Gravity.END
+        limitInfoTv.layoutParams = lp(6)
+        top.addView(limitInfoTv)
+
+        // Główne przyciski
+        startBtn = bigButton("▶  START", GREEN, 64) { toggleService() }
         root.addView(startBtn)
+        root.addView(bigButton("＋  DODAJ FOTORADAR TUTAJ", RED, 88) { addHere() })
 
-        val addBtn = button("➕ DODAJ FOTORADAR TUTAJ") { addHere() }
-        addBtn.textSize = 22f
-        addBtn.minHeight = dp(90)
-        addBtn.setBackgroundColor(Color.parseColor("#C62828"))
-        addBtn.setTextColor(Color.WHITE)
-        root.addView(addBtn)
+        // Informacje
+        val info = card(root, "Na drodze")
+        rowGps = infoRow(info, "🛰")
+        rowRoad = infoRow(info, "🛣")
+        rowCam = infoRow(info, "📷")
+        rowVoice = infoRow(info, "🎤")
+        rowMsg = infoRow(info, "💬")
 
-        // Głos
+        // Twoje fotoradary
+        val mine = card(root, "Moje zgłoszone fotoradary")
+        reportsHeader = text("", 13.5f, MUTED)
+        reportsHeader.layoutParams = lp(4)
+        mine.addView(reportsHeader)
+        reportsBox = LinearLayout(this)
+        reportsBox.orientation = LinearLayout.VERTICAL
+        mine.addView(reportsBox)
+        mine.addView(flatButton("💾   Eksportuj do pliku (GPX + OSM)") { exportReports() })
+
+        // Baza
+        val db = card(root, "Baza fotoradarów (OpenStreetMap)")
+        dbTv = text("", 16f, TEXT, bold = true)
+        dbTv.layoutParams = lp(6)
+        db.addView(dbTv)
+        dbStatusTv = text("", 13.5f, MUTED)
+        db.addView(dbStatusTv)
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.layoutParams = lp(6)
+        val selected = Prefs.countries(this)
+        for (c in listOf("DE", "PL", "CZ", "AT", "NL", "FR")) {
+            val cb = CheckBox(this)
+            cb.text = c
+            cb.setTextColor(TEXT)
+            cb.buttonTintList = ColorStateList.valueOf(BLUE)
+            cb.isChecked = c in selected
+            cb.setOnCheckedChangeListener { _, _ ->
+                Prefs.setCountries(this, countryBoxes.filter { it.value.isChecked }.keys)
+            }
+            cb.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            countryBoxes[c] = cb
+            row.addView(cb)
+        }
+        db.addView(row)
+        db.addView(flatButton("⬇   Pobierz / zaktualizuj bazę") { downloadDb() })
+
+        // Ustawienia
+        val set = card(root, "Ustawienia")
         val sw = Switch(this)
-        sw.text = "Komendy głosowe („fotoradar 60”, „anuluj”)"
-        sw.textSize = 16f
+        sw.text = "Komendy głosowe\n„fotoradar 60”, „anuluj”"
+        sw.textSize = 15.5f
+        sw.setTextColor(TEXT)
         sw.isChecked = Prefs.voice(this)
-        sw.setPadding(0, dp(12), 0, dp(6))
+        sw.setPadding(0, dp(8), 0, dp(4))
         sw.setOnCheckedChangeListener { _, checked ->
             Prefs.setVoice(this, checked)
             if (checked) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
             if (LiveState.running) Toast.makeText(this, "Zatrzymaj i uruchom ponownie, żeby zmienić", Toast.LENGTH_LONG).show()
         }
-        root.addView(sw)
-
-        // Baza
-        root.addView(label("Baza fotoradarów (OpenStreetMap)", 18f, true))
-        dbTv = label("", 15f)
-        root.addView(dbTv)
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        val selected = Prefs.countries(this)
-        for (c in listOf("DE", "PL", "CZ", "AT", "NL", "FR")) {
-            val cb = CheckBox(this)
-            cb.text = c
-            cb.isChecked = c in selected
-            cb.setOnCheckedChangeListener { _, _ ->
-                Prefs.setCountries(this, countryBoxes.filter { it.value.isChecked }.keys)
-            }
-            countryBoxes[c] = cb
-            row.addView(cb)
-        }
-        root.addView(row)
-        root.addView(button("⬇ Pobierz / zaktualizuj bazę") { downloadDb() })
-
-        // Moje
-        root.addView(label("Moje zgłoszone fotoradary", 18f, true))
-        reportsTv = label("", 14f)
-        root.addView(reportsTv)
-        root.addView(button("💾 Eksportuj do pliku (GPX + OSM)") { exportReports() })
-        root.addView(button("↩ Usuń ostatnio dodany") { removeLast() })
-
-        // Inne
-        root.addView(label("Ustawienia", 18f, true))
-        root.addView(button("🔊 Test dźwięku") { testSound() })
-        root.addView(button("🔋 Wyłącz oszczędzanie baterii dla aplikacji") { askBattery() })
-        root.addView(label(
+        set.addView(sw)
+        set.addView(flatButton("🔊   Test dźwięku") { testSound() })
+        set.addView(flatButton("🔋   Wyłącz oszczędzanie baterii") { askBattery() })
+        val note = text(
             "Limity dla ciężarówki pow. 7,5 t: DE 60 poza miastem, 80 autostrada i Kraftfahrstraße; " +
-                    "PL 70/80; CZ 80; AT 70/80. Zawsze bierze niższą wartość ze znaku w OSM. " +
-                    "Dane mogą być niepełne – decyduje znak na drodze.", 12f
-        ))
+                    "PL 70/80; CZ 80; AT 70/80. Zawsze niższa wartość, jeśli w OSM jest znak. " +
+                    "Dane mogą być niepełne – decyduje znak na drodze.", 12f, MUTED
+        )
+        note.layoutParams = lp(10)
+        set.addView(note)
 
         val scroll = ScrollView(this)
+        scroll.setBackgroundColor(BG)
         scroll.addView(root)
         setContentView(scroll)
 
@@ -161,6 +306,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        reportsSignature = ""
         handler.post(ticker)
     }
 
@@ -169,35 +315,107 @@ class MainActivity : Activity() {
         handler.removeCallbacks(ticker)
     }
 
+    // ---------- Odświeżanie ----------
+
     private fun refresh() {
         val running = LiveState.running
-        startBtn.text = if (running) "■ STOP" else "▶ START"
+        startBtn.text = if (running) "■  STOP" else "▶  START"
+        startBtn.background = rounded(if (running) Color.parseColor("#455A64") else GREEN, 16)
+
         if (running) {
-            speedTv.text = "${LiveState.speedKmh.roundToInt()} km/h"
+            val speed = LiveState.speedKmh.roundToInt()
             val lim = LiveState.limit
-            limitTv.text = "limit: ${lim ?: "?"}  (${LiveState.limitInfo})"
             val over = lim != null && LiveState.speedKmh > lim + Prefs.tolerance(this)
-            limitTv.setTextColor(if (over) Color.RED else speedTv.currentTextColor)
-            statusTv.text = "GPS: ${LiveState.gps}\n" +
-                    "Kraj: ${LiveState.country}   Droga: ${LiveState.road}\n" +
-                    "Najbliższy fotoradar przed Tobą: ${LiveState.nearest}\n" +
-                    "Głos: ${LiveState.voice}\n" +
-                    (if (LiveState.message.isNotBlank()) "Ostatni komunikat: ${LiveState.message}" else "")
+            speedTv.text = "$speed"
+            speedTv.setTextColor(if (over) RED else TEXT)
+            signTv.text = lim?.toString() ?: "?"
+            signTv.alpha = if (lim == null) 0.45f else 1f
+            limitInfoTv.text = if (lim == null) "limit nieznany" else LiveState.limitInfo
+
+            rowGps.text = "GPS: ${LiveState.gps}"
+            val err = LiveState.roadError
+            rowRoad.text = if (LiveState.road != "—" || err == null)
+                "${LiveState.country}  ·  ${LiveState.road}"
+            else "${LiveState.country}  ·  brak danych o drodze (serwer map nie odpowiada, ponowię)"
+            rowRoad.setTextColor(if (LiveState.road == "—" && err != null) AMBER else TEXT)
+            rowCam.text = "Najbliższy przed Tobą: ${LiveState.nearest}"
+            rowVoice.text = "Głos: ${LiveState.voice}"
+            rowMsg.text = if (LiveState.message.isBlank()) "—" else LiveState.message
         } else {
-            speedTv.text = "— km/h"
-            limitTv.text = "zatrzymane"
-            statusTv.text = "Naciśnij START. Aplikacja działa w tle, możesz przełączyć się na nawigację."
+            speedTv.text = "—"
+            speedTv.setTextColor(MUTED)
+            signTv.text = "?"
+            signTv.alpha = 0.45f
+            limitInfoTv.text = "zatrzymane"
+            rowGps.text = "Naciśnij START – działa w tle obok nawigacji"
+            rowRoad.text = "—"
+            rowRoad.setTextColor(TEXT)
+            rowCam.text = "—"
+            rowVoice.text = if (Prefs.voice(this)) "Głos: włączony po starcie" else "Głos: wyłączony"
+            rowMsg.text = "—"
         }
-        dbTv.text = (if (CameraDb.loaded) "W bazie: ${CameraDb.osmCount} z OSM (${CameraDb.countries.ifBlank { "brak – pobierz" }}), " +
-                "${CameraDb.myCount} Twoich" else "Wczytywanie…") +
-                (if (downloadStatus.isNotBlank()) "\n$downloadStatus" else "")
-        val mine = Reports.all(this)
-        val fmt = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
-        reportsTv.text = if (mine.isEmpty()) "Brak. Powiedz „fotoradar 60” albo naciśnij czerwony przycisk." else
-            mine.takeLast(15).reversed().joinToString("\n") {
-                "${fmt.format(Date(it.time))}  ${it.maxspeed ?: "?"} km/h  " +
-                        String.format(Locale.US, "%.5f, %.5f", it.lat, it.lon) + "  (${it.source})"
-            } + if (mine.size > 15) "\n… razem ${mine.size}" else ""
+
+        dbTv.text = if (CameraDb.loaded)
+            "${CameraDb.osmCount} fotoradarów" + (if (CameraDb.countries.isNotBlank()) "  ·  ${CameraDb.countries}" else "")
+        else "Wczytywanie…"
+        dbStatusTv.text = when {
+            downloadStatus.isNotBlank() -> downloadStatus
+            CameraDb.loaded && CameraDb.osmCount == 0 -> "Baza pusta – zaznacz kraje i pobierz."
+            else -> "Aktualizuj raz w miesiącu."
+        }
+
+        refreshReports()
+    }
+
+    private fun refreshReports() {
+        val mine = Reports.all(this).sortedByDescending { it.time }
+        val sig = mine.joinToString(",") { "${it.id}:${it.maxspeed}" }
+        if (sig == reportsSignature) return
+        reportsSignature = sig
+
+        reportsHeader.text = if (mine.isEmpty())
+            "Brak. Powiedz „fotoradar 60” albo naciśnij czerwony przycisk."
+        else "Razem: ${mine.size}"
+        reportsBox.removeAllViews()
+        val fmt = SimpleDateFormat("dd.MM  HH:mm", Locale.getDefault())
+        for (r in mine.take(30)) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.background = rounded(CARD2, 12)
+            row.setPadding(dp(10), dp(8), dp(8), dp(8))
+            row.layoutParams = lp(8)
+
+            // mały znak z limitem
+            val badge = text(r.maxspeed?.toString() ?: "?", 15f, Color.BLACK, bold = true)
+            badge.gravity = Gravity.CENTER
+            val bd = GradientDrawable()
+            bd.shape = GradientDrawable.OVAL
+            bd.setColor(Color.WHITE)
+            bd.setStroke(dp(4), RED)
+            badge.background = bd
+            badge.layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+            row.addView(badge)
+
+            val col = LinearLayout(this)
+            col.orientation = LinearLayout.VERTICAL
+            val clp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            clp.leftMargin = dp(12)
+            col.layoutParams = clp
+            col.addView(text(fmt.format(Date(r.time)) + "   " + (if (r.source == "głos") "🎤" else "👆"), 15f, TEXT, bold = true))
+            col.addView(text(String.format(Locale.US, "%.5f, %.5f", r.lat, r.lon), 12.5f, MUTED))
+            row.addView(col)
+
+            row.addView(smallButton("✎", BLUE) { editSpeed(r) })
+            row.addView(smallButton("✕", RED) { confirmDelete(r) })
+            row.setOnClickListener { openMap(r) }
+            reportsBox.addView(row)
+        }
+        if (mine.size > 30) {
+            val more = text("… i ${mine.size - 30} starszych (są w eksporcie)", 13f, MUTED)
+            more.layoutParams = lp(6)
+            reportsBox.addView(more)
+        }
     }
 
     // ---------- Uprawnienia i start ----------
@@ -225,59 +443,63 @@ class MainActivity : Activity() {
             return
         }
         if (CameraDb.loaded && CameraDb.osmCount == 0) {
-            Toast.makeText(this, "Baza fotoradarów jest pusta – pobierz ją (na dole).", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Baza fotoradarów jest pusta – pobierz ją.", Toast.LENGTH_LONG).show()
         }
         startForegroundService(Intent(this, MonitorService::class.java))
     }
 
-    // ---------- Dodawanie ----------
+    // ---------- Dodawanie / edycja / usuwanie ----------
 
     private fun addHere() {
         val svc = MonitorService.instance
         if (svc != null) {
             val r = svc.addCamera("przycisk", null, null)
-            if (r != null) askSpeedFor(r)
+            if (r != null) editSpeed(r)
             return
         }
-        // Usługa nie działa – użyj ostatniej znanej pozycji
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             askBasicPermissions(); return
         }
         val lm = getSystemService(LocationManager::class.java)
         val loc = try { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) } catch (_: SecurityException) { null }
         if (loc == null) {
-            Toast.makeText(this, "Brak pozycji GPS – uruchom START", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Brak pozycji GPS – naciśnij START", Toast.LENGTH_LONG).show()
             return
         }
         val r = Report(System.currentTimeMillis(), loc.latitude, loc.longitude,
             if (loc.hasBearing()) loc.bearing.toDouble() else 0.0, null, System.currentTimeMillis(), "przycisk")
         Reports.add(this, r)
-        askSpeedFor(r)
+        editSpeed(r)
     }
 
-    /** Po dodaniu przyciskiem – szybki wybór ograniczenia (można pominąć). */
-    private fun askSpeedFor(r: Report) {
+    private fun editSpeed(r: Report) {
         val opts = arrayOf("nie wiem", "30", "40", "50", "60", "70", "80", "90", "100", "120")
         AlertDialog.Builder(this)
-            .setTitle("Ograniczenie przy fotoradarze?")
+            .setTitle("Ograniczenie przy fotoradarze")
             .setItems(opts) { _, which ->
                 val v = opts[which].toIntOrNull()
-                if (v != null) {
-                    Reports.remove(this, r.id)
-                    Reports.add(this, r.copy(maxspeed = v))
-                }
+                Reports.remove(this, r.id)
+                Reports.add(this, r.copy(maxspeed = v))
             }
+            .setNegativeButton("Anuluj", null)
             .show()
-        Toast.makeText(this, "Dodano fotoradar", Toast.LENGTH_SHORT).show()
     }
 
-    private fun removeLast() {
-        val last = Reports.all(this).maxByOrNull { it.time } ?: return
+    private fun confirmDelete(r: Report) {
         AlertDialog.Builder(this)
-            .setMessage("Usunąć ostatni fotoradar (${last.maxspeed ?: "?"} km/h)?")
-            .setPositiveButton("Usuń") { _, _ -> Reports.remove(this, last.id) }
+            .setMessage("Usunąć fotoradar z ${SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(r.time))}?")
+            .setPositiveButton("Usuń") { _, _ -> Reports.remove(this, r.id) }
             .setNegativeButton("Nie", null)
             .show()
+    }
+
+    private fun openMap(r: Report) {
+        val uri = Uri.parse(String.format(Locale.US, "geo:%.6f,%.6f?q=%.6f,%.6f(Fotoradar)", r.lat, r.lon, r.lat, r.lon))
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+        } catch (_: Exception) {
+            Toast.makeText(this, "Brak aplikacji z mapą", Toast.LENGTH_SHORT).show()
+        }
     }
 
     // ---------- Baza ----------
@@ -294,20 +516,34 @@ class MainActivity : Activity() {
             val errors = ArrayList<String>()
             for (c in list) {
                 downloadStatus = "Pobieram $c… (może potrwać 1–2 min)"
-                try {
-                    val cams = Overpass.downloadCameras(c)
-                    all.addAll(cams)
-                    downloadStatus = "$c: ${cams.size}"
-                } catch (e: Exception) {
-                    errors.add("$c: ${e.message}")
+                var ok = false
+                for (attempt in 1..2) {
+                    try {
+                        val cams = Overpass.downloadCameras(c)
+                        all.addAll(cams)
+                        ok = true
+                        break
+                    } catch (e: Exception) {
+                        if (attempt == 2) errors.add("$c – ${e.message}")
+                        else {
+                            downloadStatus = "$c: serwer nie odpowiada, próbuję jeszcze raz…"
+                            Thread.sleep(5000)
+                        }
+                    }
+                }
+                if (!ok) {
+                    // zachowaj stare dane dla tego kraju
+                    all.addAll(oldFor(c))
                 }
             }
             if (all.isNotEmpty()) CameraDb.saveDownloaded(this, all)
-            downloadStatus = if (errors.isEmpty()) "Pobrano ${all.size} fotoradarów." else
-                "Pobrano ${all.size}. Błędy: ${errors.joinToString("; ")}"
+            downloadStatus = if (errors.isEmpty()) "✓ Pobrano ${all.size} fotoradarów." else
+                "Nie udało się: ${errors.joinToString("; ")}. Spróbuj później."
             downloading = false
         }.start()
     }
+
+    private fun oldFor(country: String): List<Camera> = CameraDb.downloadedFor(country)
 
     // ---------- Eksport ----------
 
@@ -332,7 +568,6 @@ class MainActivity : Activity() {
         }
         gpx.append("</gpx>\n")
 
-        // Plik .osm do otwarcia w JOSM i wysłania do OpenStreetMap po sprawdzeniu
         val osm = StringBuilder()
         osm.append("<?xml version='1.0' encoding='UTF-8'?>\n<osm version='0.6' generator='BlitzerOSM' upload='true'>\n")
         var nid = -1

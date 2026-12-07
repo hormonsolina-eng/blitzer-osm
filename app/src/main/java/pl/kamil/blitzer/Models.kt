@@ -46,6 +46,7 @@ object LiveState {
     @Volatile var limit: Int? = null
     @Volatile var limitInfo = ""
     @Volatile var road = ""
+    @Volatile var roadError: String? = null
     @Volatile var country = ""
     @Volatile var nearest = "—"
     @Volatile var voice = "wyłączone"

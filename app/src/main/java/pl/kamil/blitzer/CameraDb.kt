@@ -63,6 +63,9 @@ object CameraDb {
         }
     }
 
+    fun downloadedFor(country: String): List<Camera> =
+        synchronized(lock) { downloaded.filter { it.country == country } }
+
     /** Wywołaj po zmianie listy Twoich zgłoszeń. */
     fun rebuild(ctx: Context) {
         synchronized(lock) {

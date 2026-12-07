@@ -11,15 +11,18 @@ object Overpass {
 
     private val servers = listOf(
         "https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter",
-        "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
+        "https://overpass.private.coffee/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter"
     )
+
+    /** Serwer, który ostatnio zadziałał – próbujemy go jako pierwszy. */
+    @Volatile private var preferred = 0
 
     private fun post(server: String, query: String, timeoutMs: Int): String {
         val conn = URL(server).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
         conn.doOutput = true
-        conn.connectTimeout = 15000
+        conn.connectTimeout = 10000
         conn.readTimeout = timeoutMs
         conn.setRequestProperty("User-Agent", "BlitzerOSM/1.0 (personal Android app)")
         conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
@@ -28,7 +31,13 @@ object Overpass {
         val code = conn.responseCode
         if (code != 200) {
             conn.disconnect()
-            throw IOException("Overpass HTTP $code")
+            throw IOException(
+                when (code) {
+                    429 -> "serwer zajęty (za dużo zapytań)"
+                    504 -> "serwer przeciążony"
+                    else -> "HTTP $code"
+                }
+            )
         }
         val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         conn.disconnect()
@@ -36,15 +45,32 @@ object Overpass {
     }
 
     fun query(query: String, timeoutMs: Int): JSONObject {
-        var last: Exception? = null
-        for (s in servers) {
+        val errors = ArrayList<String>()
+        val start = preferred
+        for (k in servers.indices) {
+            val idx = (start + k) % servers.size
+            val s = servers[idx]
             try {
-                return JSONObject(post(s, query, timeoutMs))
+                val json = JSONObject(post(s, query, timeoutMs))
+                preferred = idx
+                return json
             } catch (e: Exception) {
-                last = e
+                val host = URL(s).host.removePrefix("overpass.").removePrefix("overpass-")
+                errors.add("$host: ${shortError(e)}")
             }
         }
-        throw IOException("Wszystkie serwery Overpass zawiodły: ${last?.message}")
+        throw IOException(errors.joinToString("; "))
+    }
+
+    private fun shortError(e: Exception): String {
+        val m = e.message ?: e.javaClass.simpleName
+        return when {
+            e is java.net.SocketTimeoutException || m.contains("timeout", true) -> "brak odpowiedzi"
+            e is java.net.UnknownHostException -> "brak internetu"
+            m.contains("failed to connect", true) -> "nie można połączyć"
+            m.length > 60 -> m.take(60) + "…"
+            else -> m
+        }
     }
 
     /** Pobiera wszystkie stałe fotoradary (highway=speed_camera) dla kraju, np. "DE". */

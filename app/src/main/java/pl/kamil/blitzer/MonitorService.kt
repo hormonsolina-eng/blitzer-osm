@@ -120,6 +120,7 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
 
     override fun onDestroy() {
         LiveState.running = false
+        LiveState.roadError = null
         LiveState.voice = "wyłączone"
         try { lm.removeUpdates(this) } catch (_: Exception) {}
         voice?.stop()
@@ -203,7 +204,8 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
         val limit = res.limit
         LiveState.limit = limit
         LiveState.limitInfo = res.info
-        LiveState.road = way?.label() ?: (matcher.lastError?.let { "brak danych drogi ($it)" } ?: "—")
+        LiveState.road = way?.label() ?: "—"
+        LiveState.roadError = matcher.lastError
         LiveState.country = country ?: "?"
 
         // Przekroczenie prędkości
