@@ -1,0 +1,41 @@
+name: probe
+on:
+  push:
+    branches: [ probe ]
+permissions:
+  contents: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: probe
+        run: |
+          mkdir out
+          for s in https://overpass-api.de/api/interpreter https://overpass.private.coffee/api/interpreter https://overpass.kumi.systems/api/interpreter https://overpass.osm.jp/api/interpreter; do
+            echo "== $s" >> out/overpass.txt
+            curl -s -m 40 -w "\nHTTP %{http_code} time %{time_total}\n" --data-urlencode 'data=[out:json][timeout:25];way(around:300,50.0,8.03)["highway"];out tags 3;' $s | head -c 1500 >> out/overpass.txt
+          done
+          echo "== valhalla locate" > out/valhalla.txt
+          curl -s -m 30 -w "\nHTTP %{http_code} time %{time_total}\n" -H 'Content-Type: application/json' \
+            -d '{"locations":[{"lat":49.98062,"lon":8.03137}],"costing":"truck","verbose":true}' \
+            https://valhalla1.openstreetmap.de/locate | head -c 6000 >> out/valhalla.txt
+          echo "== valhalla locate autobahn A3" >> out/valhalla.txt
+          curl -s -m 30 -w "\nHTTP %{http_code} time %{time_total}\n" -H 'Content-Type: application/json' \
+            -d '{"locations":[{"lat":50.0405,"lon":8.5650}],"costing":"truck","verbose":true}' \
+            https://valhalla1.openstreetmap.de/locate | head -c 6000 >> out/valhalla.txt
+          echo "== DE cameras full" > out/cams.txt
+          curl -s -m 300 -o de.json -w "HTTP %{http_code} time %{time_total} size %{size_download}\n" --data-urlencode 'data=[out:json][timeout:240];area["ISO3166-1"="DE"][admin_level=2]->.a;node["highway"="speed_camera"](area.a);out body;' https://overpass-api.de/api/interpreter >> out/cams.txt
+          head -c 400 de.json >> out/cams.txt
+          echo "== mapatlas" > out/mapatlas.txt
+          curl -s -m 30 -L https://mapatlas.eu/de/tools/speed-camera-map | grep -oE 'https?://[^"'"'"' ]+\.(geojson|csv|json)[^"'"'"' ]*' | sort -u | head -20 >> out/mapatlas.txt
+          curl -s -m 30 -L https://mapatlas.eu/de/tools/speed-camera-map | grep -oiE '[^"'"'"' ]*(download|geojson|csv)[^"'"'"' ]*' | sort -u | head -40 >> out/mapatlas.txt
+      - name: publish
+        if: always()
+        run: |
+          git config user.name ci; git config user.email ci@users.noreply.github.com
+          git checkout --orphan probe-out
+          git rm -rf --cached . >/dev/null
+          git add -f out
+          git commit -qm probe
+          git push -f origin probe-out
