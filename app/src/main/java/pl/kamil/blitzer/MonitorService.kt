@@ -1,0 +1,364 @@
+package pl.kamil.blitzer
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.util.Locale
+import java.util.concurrent.Executors
+import kotlin.math.roundToInt
+
+class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener, VoiceCommands.Listener {
+
+    companion object {
+        @Volatile var instance: MonitorService? = null
+        const val CHANNEL = "blitzer"
+        const val NOTIF_ID = 1
+        const val ACTION_STOP = "pl.kamil.blitzer.STOP"
+        const val ACTION_ADD = "pl.kamil.blitzer.ADD"
+        const val WARN_DIST = 500.0
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val exec = Executors.newSingleThreadExecutor()
+    private lateinit var matcher: RoadMatcher
+    private lateinit var lm: LocationManager
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var tone: ToneGenerator? = null
+    private var voice: VoiceCommands? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    private var lastLoc: Location? = null
+    private var lastHeading: Double? = null
+    private val warned = HashMap<Long, Long>()
+    private var overCount = 0
+    private var lastOverAlert = 0L
+    private var lastNotif = 0L
+    private var utter = 0
+
+    private var pendingLoc: Location? = null
+    private var pendingAt = 0L
+    private var lastAddedId: Long? = null
+    private var lastAddedAt = 0L
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun voiceAllowed(): Boolean =
+        Prefs.voice(this) &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        matcher = RoadMatcher(exec)
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Blitzer OSM", NotificationManager.IMPORTANCE_LOW)
+        )
+        var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        if (voiceAllowed()) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        startForeground(NOTIF_ID, buildNotification("Uruchamianie…"), type)
+
+        val pm = getSystemService(PowerManager::class.java)
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BlitzerOSM:monitor").also {
+            it.setReferenceCounted(false)
+            it.acquire(14 * 60 * 60 * 1000L)
+        }
+
+        tone = try { ToneGenerator(AudioManager.STREAM_MUSIC, 100) } catch (_: Exception) { null }
+        tts = TextToSpeech(this, this)
+
+        exec.execute { CameraDb.ensureLoaded(this) }
+
+        lm = getSystemService(LocationManager::class.java)
+        try {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
+            LiveState.gps = "szukam sygnału…"
+        } catch (e: SecurityException) {
+            LiveState.gps = "brak uprawnień do lokalizacji"
+        }
+
+        if (voiceAllowed()) {
+            voice = VoiceCommands(this, this).also { it.start() }
+        } else {
+            LiveState.voice = "wyłączone"
+        }
+        LiveState.running = true
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_ADD -> addCamera("przycisk", null, null)
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        LiveState.running = false
+        LiveState.voice = "wyłączone"
+        try { lm.removeUpdates(this) } catch (_: Exception) {}
+        voice?.stop()
+        voice = null
+        tts?.shutdown()
+        tone?.release()
+        exec.shutdownNow()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        instance = null
+        super.onDestroy()
+    }
+
+    // ---------- TTS i dźwięk ----------
+
+    override fun onInit(status: Int) {
+        val t = tts ?: return
+        if (status == TextToSpeech.SUCCESS) {
+            t.language = Locale("pl", "PL")
+            t.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    handler.post { voice?.pause(true) }
+                }
+
+                override fun onDone(utteranceId: String?) {
+                    handler.postDelayed({ voice?.pause(false) }, 500)
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    handler.postDelayed({ voice?.pause(false) }, 500)
+                }
+            })
+            ttsReady = true
+        }
+    }
+
+    fun speak(text: String) {
+        LiveState.message = text
+        if (!ttsReady) return
+        voice?.pause(true)
+        utter++
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "u$utter")
+    }
+
+    fun beep(times: Int = 1) {
+        val t = tone ?: return
+        voice?.pause(true)
+        for (i in 0 until times) {
+            handler.postDelayed({ t.startTone(ToneGenerator.TONE_PROP_BEEP2, 250) }, i * 350L)
+        }
+        if (!ttsReady) handler.postDelayed({ voice?.pause(false) }, times * 350L + 300)
+    }
+
+    // ---------- Lokalizacja ----------
+
+    override fun onLocationChanged(loc: Location) {
+        lastLoc = loc
+        val now = System.currentTimeMillis()
+        val lat = loc.latitude
+        val lon = loc.longitude
+        val speedKmh = if (loc.hasSpeed()) loc.speed * 3.6 else 0.0
+        if (loc.hasBearing() && loc.hasSpeed() && loc.speed > 2.5f) lastHeading = loc.bearing.toDouble()
+        val heading = lastHeading
+
+        LiveState.gps = "OK (±${loc.accuracy.roundToInt()} m)"
+        LiveState.speedKmh = speedKmh
+        LiveState.lastLat = lat
+        LiveState.lastLon = lon
+        LiveState.lastBearing = heading ?: Double.NaN
+
+        // Droga i limit
+        val way = matcher.update(lat, lon, heading)
+        val country = matcher.country
+        val res = SpeedRules.forTruck(country, way)
+        val limit = res.limit
+        LiveState.limit = limit
+        LiveState.limitInfo = res.info
+        LiveState.road = way?.label() ?: (matcher.lastError?.let { "brak danych drogi ($it)" } ?: "—")
+        LiveState.country = country ?: "?"
+
+        // Przekroczenie prędkości
+        val tol = Prefs.tolerance(this)
+        if (limit != null && speedKmh > limit + tol) overCount++ else overCount = 0
+        if (overCount >= 3 && now - lastOverAlert > 20_000) {
+            lastOverAlert = now
+            beep(1)
+            speak("Za szybko. Limit $limit.")
+        }
+
+        // Fotoradary przed Tobą
+        var nearestD = Double.MAX_VALUE
+        var nearestTxt = "—"
+        for (c in CameraDb.nearby(lat, lon)) {
+            val d = Geo.dist(lat, lon, c.lat, c.lon)
+            if (d > 1000) continue
+            val ahead = heading == null || d < 60 ||
+                    Geo.angleDiff(Geo.bearing(lat, lon, c.lat, c.lon), heading) < 35
+            if (!ahead) continue
+            if (d < nearestD) {
+                nearestD = d
+                nearestTxt = "${d.roundToInt()} m" + (c.maxspeed?.let { ", znak $it" } ?: "") +
+                        if (c.id < 0) " (Twój)" else ""
+            }
+            val w = warned[c.id]
+            if (d <= WARN_DIST && (w == null || now - w > 10 * 60_000)) {
+                warned[c.id] = now
+                val lim = listOfNotNull(c.maxspeed, limit).minOrNull()
+                val meters = ((d / 50).roundToInt() * 50).coerceAtLeast(50)
+                beep(2)
+                handler.postDelayed({
+                    speak("Fotoradar za $meters metrów." + (lim?.let { " Limit $it." } ?: ""))
+                }, 800)
+            }
+        }
+        LiveState.nearest = nearestTxt
+        if (warned.size > 200) warned.entries.removeAll { now - it.value > 15 * 60_000 }
+
+        if (now - lastNotif > 5000) {
+            lastNotif = now
+            val text = "${speedKmh.roundToInt()} km/h · limit ${limit ?: "?"} · fotoradar: $nearestTxt"
+            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text))
+        }
+    }
+
+    override fun onProviderEnabled(provider: String) {
+        LiveState.gps = "włączony"
+    }
+
+    override fun onProviderDisabled(provider: String) {
+        LiveState.gps = "GPS wyłączony!"
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {
+    }
+
+    // ---------- Dodawanie fotoradarów ----------
+
+    /** Dodaje fotoradar w podanym miejscu (lub w bieżącej pozycji). Zwraca zgłoszenie albo null. */
+    fun addCamera(source: String, maxspeed: Int?, at: Location?): Report? {
+        val l = at ?: lastLoc
+        if (l == null) {
+            speak("Brak sygnału GPS. Nie dodano.")
+            return null
+        }
+        val r = Report(
+            id = System.currentTimeMillis(),
+            lat = l.latitude,
+            lon = l.longitude,
+            bearing = lastHeading ?: (if (l.hasBearing()) l.bearing.toDouble() else 0.0),
+            maxspeed = maxspeed,
+            time = System.currentTimeMillis(),
+            source = source
+        )
+        Reports.add(this, r)
+        warned[-r.id] = System.currentTimeMillis() // nie ostrzegaj o właśnie dodanym
+        lastAddedId = r.id
+        lastAddedAt = System.currentTimeMillis()
+        speak("Dodano fotoradar" + (maxspeed?.let { " $it" } ?: "") + ".")
+        return r
+    }
+
+    override fun onFotoradarHeard() {
+        val now = System.currentTimeMillis()
+        if (pendingLoc == null || now - pendingAt > 8000) {
+            pendingLoc = lastLoc?.let { Location(it) }
+            pendingAt = now
+        }
+    }
+
+    override fun onAddCamera(maxspeed: Int?) {
+        val now = System.currentTimeMillis()
+        val at = if (pendingLoc != null && now - pendingAt < 10_000) pendingLoc else null
+        pendingLoc = null
+        addCamera("głos", maxspeed, at)
+    }
+
+    override fun onCancel() {
+        val id = lastAddedId
+        if (id != null && System.currentTimeMillis() - lastAddedAt < 20_000) {
+            Reports.remove(this, id)
+            lastAddedId = null
+            speak("Anulowano.")
+        }
+    }
+
+    override fun onVoiceStatus(status: String) {
+        LiveState.voice = status
+    }
+
+    // ---------- Powiadomienie ----------
+
+    private fun buildNotification(text: String): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val add = PendingIntent.getService(
+            this, 1, Intent(this, MonitorService::class.java).setAction(ACTION_ADD),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val stop = PendingIntent.getService(
+            this, 2, Intent(this, MonitorService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setContentTitle("Blitzer OSM")
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(open)
+            .addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(this, android.R.drawable.ic_input_add), "Dodaj fotoradar", add
+                ).build()
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel), "Stop", stop
+                ).build()
+            )
+            .build()
+    }
+}
+
+object Prefs {
+    private fun sp(ctx: Context) = ctx.getSharedPreferences("blitzer", Context.MODE_PRIVATE)
+    fun voice(ctx: Context) = sp(ctx).getBoolean("voice", true)
+    fun setVoice(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("voice", v).apply()
+    fun countries(ctx: Context): Set<String> =
+        (sp(ctx).getString("countries", "DE") ?: "DE").split(",").filter { it.isNotBlank() }.toSet()
+    fun setCountries(ctx: Context, s: Set<String>) =
+        sp(ctx).edit().putString("countries", s.joinToString(",")).apply()
+    fun tolerance(ctx: Context) = sp(ctx).getInt("tol", 3)
+}
