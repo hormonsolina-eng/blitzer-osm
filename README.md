@@ -6,7 +6,7 @@ Prywatna aplikacja na Androida (11+) dla kierowcy ciężarówki:
 - pokazuje limit prędkości dla ciężarówki pow. 7,5 t (DE, PL, CZ, AT) na podstawie typu drogi z OSM
   i ostrzega przy przekroczeniu,
 - działa w tle obok nawigacji,
-- pozwala dodać fotoradar przyciskiem albo głosem: „fotoradar 60”, a „anuluj” cofa ostatnie dodanie,
+- pozwala dodać fotoradar przyciskiem albo głosem: „dodaj fotoradar 60”, a „anuluj” cofa ostatnie dodanie,
 - eksportuje Twoje fotoradary do plików GPX i .osm (do sprawdzenia i wysłania do OSM przez JOSM).
 
 ## Instalacja

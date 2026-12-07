@@ -11,7 +11,7 @@ import org.vosk.android.StorageService
 
 /**
  * Ciągłe nasłuchiwanie offline (Vosk, model polski).
- * Rozpoznaje tylko kilka komend: "fotoradar", "fotoradar sześćdziesiąt", "anuluj".
+ * Rozpoznaje tylko komendy: "dodaj fotoradar", "dodaj fotoradar sześćdziesiąt", "anuluj".
  */
 class VoiceCommands(private val ctx: Context, private val listener: Listener) : RecognitionListener {
 
@@ -55,9 +55,9 @@ class VoiceCommands(private val ctx: Context, private val listener: Listener) : 
 
     private fun grammar(): String {
         val arr = JSONArray()
-        arr.put("fotoradar")
+        arr.put("dodaj fotoradar")
         arr.put("anuluj")
-        for (w in NUMBERS.values) arr.put("fotoradar $w")
+        for (w in NUMBERS.values) arr.put("dodaj fotoradar $w")
         arr.put("[unk]")
         return arr.toString()
     }
@@ -85,7 +85,7 @@ class VoiceCommands(private val ctx: Context, private val listener: Listener) : 
             val s = SpeechService(rec, 16000.0f)
             service = s
             s.startListening(this)
-            listener.onVoiceStatus("słucham („fotoradar 60”)")
+            listener.onVoiceStatus("słucham („dodaj fotoradar 60”)")
         } catch (e: Exception) {
             listener.onVoiceStatus("błąd mikrofonu: ${e.message}")
         }
@@ -116,8 +116,9 @@ class VoiceCommands(private val ctx: Context, private val listener: Listener) : 
     private fun handle(text: String) {
         val words = text.trim().split(" ").filter { it.isNotBlank() && it != "[unk]" }
         if (words.isEmpty()) return
-        if (words[0] == "fotoradar") {
-            listener.onAddCamera(parseNumber(words.drop(1)))
+        val i = words.indexOf("dodaj")
+        if (i >= 0 && i + 1 < words.size && words[i + 1] == "fotoradar") {
+            listener.onAddCamera(parseNumber(words.drop(i + 2)))
         } else if (words.contains("anuluj")) {
             listener.onCancel()
         }
@@ -127,7 +128,7 @@ class VoiceCommands(private val ctx: Context, private val listener: Listener) : 
         if (hypothesis == null) return
         try {
             val t = JSONObject(hypothesis).optString("partial")
-            if (t.contains("fotoradar")) listener.onFotoradarHeard()
+            if (t.contains("dodaj")) listener.onFotoradarHeard()
         } catch (_: Exception) {
         }
     }

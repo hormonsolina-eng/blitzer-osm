@@ -193,7 +193,7 @@ class MainActivity : Activity() {
         title.setPadding(dp(4), dp(6), 0, 0)
         root.addView(title)
 
-        // Prędkość + znak ograniczenia
+        // Prędkość + znak ograniczenia + START/STOP
         val top = card(root)
         val speedRow = LinearLayout(this)
         speedRow.orientation = LinearLayout.HORIZONTAL
@@ -201,32 +201,32 @@ class MainActivity : Activity() {
         val speedCol = LinearLayout(this)
         speedCol.orientation = LinearLayout.VERTICAL
         speedCol.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        speedTv = text("—", 64f, TEXT, bold = true)
-        unitTv = text("km/h", 16f, MUTED)
+        speedTv = text("—", 34f, TEXT, bold = true)
+        unitTv = text("km/h", 13f, MUTED)
         speedCol.addView(speedTv)
         speedCol.addView(unitTv)
-        signTv = text("?", 38f, Color.BLACK, bold = true)
+        signTv = text("?", 20f, Color.BLACK, bold = true)
         signTv.gravity = Gravity.CENTER
         val sign = GradientDrawable()
         sign.shape = GradientDrawable.OVAL
         sign.setColor(Color.WHITE)
-        sign.setStroke(dp(11), RED)
+        sign.setStroke(dp(6), RED)
         signTv.background = sign
-        signTv.layoutParams = LinearLayout.LayoutParams(dp(118), dp(118))
+        signTv.layoutParams = LinearLayout.LayoutParams(dp(62), dp(62))
+        startBtn = bigButton("▶  START", GREEN, 58) { toggleService() }
+        startBtn.textSize = 17f
+        val slp = LinearLayout.LayoutParams(dp(128), dp(58))
+        slp.leftMargin = dp(14)
+        startBtn.layoutParams = slp
         speedRow.addView(speedCol)
         speedRow.addView(signTv)
+        speedRow.addView(startBtn)
         top.addView(speedRow)
-        limitInfoTv = text("", 14f, MUTED)
-        limitInfoTv.gravity = Gravity.END
-        limitInfoTv.layoutParams = lp(6)
+        limitInfoTv = text("", 13f, MUTED)
+        limitInfoTv.layoutParams = lp(4)
         top.addView(limitInfoTv)
 
-        // Główne przyciski
-        startBtn = bigButton("▶  START", GREEN, 64) { toggleService() }
-        root.addView(startBtn)
-        root.addView(bigButton("＋  DODAJ FOTORADAR TUTAJ", RED, 88) { addHere() })
-
-        // Informacje
+        // Na drodze
         val info = card(root, "Na drodze")
         rowGps = infoRow(info, "🛰")
         rowRoad = infoRow(info, "🛣")
@@ -234,47 +234,33 @@ class MainActivity : Activity() {
         rowVoice = infoRow(info, "🎤")
         rowMsg = infoRow(info, "💬")
 
-        // Twoje fotoradary
-        val mine = card(root, "Moje zgłoszone fotoradary")
+        // Baza
+        val db = card(root, "Baza fotoradarów")
+        dbTv = text("", 17f, TEXT, bold = true)
+        dbTv.layoutParams = lp(6)
+        db.addView(dbTv)
+        dbStatusTv = text("", 14.5f, TEXT)
+        dbStatusTv.layoutParams = lp(4)
+        db.addView(dbStatusTv)
+        val dbNote = text("Nowa baza przychodzi sama 1. dnia miesiąca razem z nową wersją aplikacji.", 12.5f, MUTED)
+        dbNote.layoutParams = lp(6)
+        db.addView(dbNote)
+
+        // Dodane fotoradary
+        val mine = card(root, "Dodane fotoradary")
+        mine.addView(bigButton("＋  DODAJ FOTORADAR TUTAJ", RED, 70) { addHere() })
         reportsHeader = text("", 13.5f, MUTED)
-        reportsHeader.layoutParams = lp(4)
+        reportsHeader.layoutParams = lp(8)
         mine.addView(reportsHeader)
         reportsBox = LinearLayout(this)
         reportsBox.orientation = LinearLayout.VERTICAL
         mine.addView(reportsBox)
         mine.addView(flatButton("💾   Eksportuj do pliku (GPX + OSM)") { exportReports() })
 
-        // Baza
-        val db = card(root, "Baza fotoradarów (OpenStreetMap)")
-        dbTv = text("", 16f, TEXT, bold = true)
-        dbTv.layoutParams = lp(6)
-        db.addView(dbTv)
-        dbStatusTv = text("", 13.5f, MUTED)
-        db.addView(dbStatusTv)
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        row.layoutParams = lp(6)
-        val selected = Prefs.countries(this)
-        for (c in listOf("DE", "PL", "CZ", "AT", "NL", "FR")) {
-            val cb = CheckBox(this)
-            cb.text = c
-            cb.setTextColor(TEXT)
-            cb.buttonTintList = ColorStateList.valueOf(BLUE)
-            cb.isChecked = c in selected
-            cb.setOnCheckedChangeListener { _, _ ->
-                Prefs.setCountries(this, countryBoxes.filter { it.value.isChecked }.keys)
-            }
-            cb.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            countryBoxes[c] = cb
-            row.addView(cb)
-        }
-        db.addView(row)
-        db.addView(flatButton("⬇   Pobierz ręcznie z OSM (zaznaczone kraje)") { downloadDb() })
-
         // Ustawienia
         val set = card(root, "Ustawienia")
         val sw = Switch(this)
-        sw.text = "Komendy głosowe\n„fotoradar 60”, „anuluj”"
+        sw.text = "Komendy głosowe\n„dodaj fotoradar 60”, „anuluj”"
         sw.textSize = 15.5f
         sw.setTextColor(TEXT)
         sw.isChecked = Prefs.voice(this)
@@ -355,16 +341,13 @@ class MainActivity : Activity() {
             rowMsg.text = "—"
         }
 
-        dbTv.text = if (CameraDb.loaded)
-            "${CameraDb.osmCount} fotoradarów" + (if (CameraDb.countries.isNotBlank()) "  ·  ${CameraDb.countries}" else "")
-        else "Wczytywanie…"
-        dbStatusTv.text = when {
-            downloadStatus.isNotBlank() -> downloadStatus
-            CameraDb.loaded && CameraDb.osmCount == 0 -> "Baza pusta – zaznacz kraje i pobierz."
-            else -> CameraDb.info.ifBlank { "Baza wbudowana w aplikację." } +
-                    "\nNowa baza przychodzi sama co miesiąc z nową wersją aplikacji. " +
-                    "Przycisk poniżej pobiera ręcznie z OSM (zapasowo)."
-        }
+        dbTv.text = if (CameraDb.loaded) "📷  ${CameraDb.osmCount} fotoradarów" else "Wczytywanie…"
+        val date = Regex("(\\d{4})-(\\d{2})-(\\d{2})").find(CameraDb.info)?.destructured
+            ?.let { (y, m, d) -> "$d.$m.$y" } ?: "—"
+        dbStatusTv.text = "🌍  Kraje: ${CameraDb.countries.ifBlank { "—" }}\n" +
+                "🕓  Ostatnia aktualizacja: $date" +
+                (if (CameraDb.myCount > 0) "\n➕  Twoich: ${CameraDb.myCount}" else "") +
+                (if (downloadStatus.isNotBlank()) "\n$downloadStatus" else "")
 
         refreshReports()
     }
@@ -376,7 +359,7 @@ class MainActivity : Activity() {
         reportsSignature = sig
 
         reportsHeader.text = if (mine.isEmpty())
-            "Brak. Powiedz „fotoradar 60” albo naciśnij czerwony przycisk."
+            "Brak. Powiedz „dodaj fotoradar 60” albo naciśnij czerwony przycisk."
         else "Razem: ${mine.size}"
         reportsBox.removeAllViews()
         val fmt = SimpleDateFormat("dd.MM  HH:mm", Locale.getDefault())
