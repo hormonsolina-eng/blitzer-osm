@@ -287,6 +287,17 @@ class MainActivity : Activity() {
             if (LiveState.running) Toast.makeText(this, "Zatrzymaj i uruchom ponownie, żeby zmienić", Toast.LENGTH_LONG).show()
         }
         set.addView(sw)
+        val osw = Switch(this)
+        osw.text = "Pływający prostokąt nad nawigacją\n(miga przy fotoradarze, stuknij = dodaj fotoradar)"
+        osw.textSize = 15.5f
+        osw.setTextColor(TEXT)
+        osw.isChecked = Prefs.overlay(this)
+        osw.setPadding(0, dp(10), 0, dp(4))
+        osw.setOnCheckedChangeListener { _, checked ->
+            Prefs.setOverlay(this, checked)
+            if (checked) askOverlayPermission()
+        }
+        set.addView(osw)
         set.addView(flatButton("🔊   Test dźwięku") { testSound() })
         set.addView(flatButton("🔋   Wyłącz oszczędzanie baterii") { askBattery() })
         val note = text(
@@ -447,6 +458,7 @@ class MainActivity : Activity() {
         if (CameraDb.loaded && CameraDb.osmCount == 0) {
             Toast.makeText(this, "Baza fotoradarów jest pusta – pobierz ją.", Toast.LENGTH_LONG).show()
         }
+        if (Prefs.overlay(this) && !Settings.canDrawOverlays(this)) askOverlayPermission()
         startForegroundService(Intent(this, MonitorService::class.java))
     }
 
@@ -604,6 +616,15 @@ class MainActivity : Activity() {
         val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: throw IllegalStateException("nie można utworzyć pliku")
         contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+    }
+
+    private fun askOverlayPermission() {
+        if (Settings.canDrawOverlays(this)) return
+        Toast.makeText(this, "Zezwól na „Wyświetlanie nad innymi aplikacjami”", Toast.LENGTH_LONG).show()
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        } catch (_: Exception) {
+        }
     }
 
     // ---------- Panic ----------

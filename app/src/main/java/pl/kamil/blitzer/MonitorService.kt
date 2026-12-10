@@ -51,6 +51,7 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var voice: VoiceCommands? = null
+    private var overlay: Overlay? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
     private var lastLoc: Location? = null
@@ -108,6 +109,8 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
         } else {
             LiveState.voice = "wyłączone"
         }
+        overlay = Overlay(this) { addCamera("dymek", null, null) }
+        if (Prefs.overlay(this)) overlay?.show()
         LiveState.running = true
     }
 
@@ -130,6 +133,8 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
         try { lm.removeUpdates(this) } catch (_: Exception) {}
         voice?.stop()
         voice = null
+        overlay?.hide()
+        overlay = null
         tts?.shutdown()
         exec.shutdownNow()
         wakeLock?.let { if (it.isHeld) it.release() }
@@ -283,6 +288,7 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
         // Fotoradary przed Tobą: 500 m – dźwięk + komunikat, 100 m – sam dźwięk
         var nearestD = Double.MAX_VALUE
         var nearestTxt = "—"
+        var nearestLim: Int? = null
         for (c in CameraDb.nearby(lat, lon)) {
             val d = Geo.dist(lat, lon, c.lat, c.lon)
             if (d > 1000) continue
@@ -291,6 +297,7 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
             if (!ahead) continue
             if (d < nearestD) {
                 nearestD = d
+                nearestLim = listOfNotNull(c.maxspeed, limit).minOrNull()
                 nearestTxt = "${d.roundToInt()} m" + (c.maxspeed?.let { ", znak $it" } ?: "") +
                         if (c.id < 0) " (Twój)" else ""
             }
@@ -311,6 +318,12 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
             }
         }
         LiveState.nearest = nearestTxt
+        overlay?.let { ov ->
+            val want = Prefs.overlay(this)
+            if (want && !ov.isShown) ov.show()
+            if (!want && ov.isShown) ov.hide()
+            ov.update(speedKmh.roundToInt(), nearestD <= WARN_DIST, nearestLim)
+        }
         if (warned.size > 200) warned.entries.removeAll { now - it.value > 15 * 60_000 }
         if (warnedNear.size > 200) warnedNear.entries.removeAll { now - it.value > 15 * 60_000 }
 
@@ -433,5 +446,7 @@ object Prefs {
     fun setCountries(ctx: Context, s: Set<String>) =
         sp(ctx).edit().putString("countries", s.joinToString(",")).apply()
     fun tolerance(ctx: Context) = sp(ctx).getInt("tol", 3)
+    fun overlay(ctx: Context) = sp(ctx).getBoolean("overlay", true)
+    fun setOverlay(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("overlay", v).apply()
 
 }
