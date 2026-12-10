@@ -1,0 +1,34 @@
+dodaj nofile
+dodać nofile
+fotoradar nofile
+fotoradaru nofile
+radar nofile
+kamera nofile
+anuluj nofile
+usuń nofile
+zapisz nofile
+nowy nofile
+trzydzieści nofile
+czterdzieści nofile
+pięćdziesiąt nofile
+sześćdziesiąt nofile
+siedemdziesiąt nofile
+osiemdziesiąt nofile
+dziewięćdziesiąt nofile
+sto nofile
+dziesięć nofile
+dwadzieścia nofile
+LOG (VoskAPI:ReadDataFiles():model.cc:213) Decoding params beam=10 max-active=3000 lattice-beam=2
+LOG (VoskAPI:ReadDataFiles():model.cc:216) Silence phones 1:2:3:4:5:6:7:8:9:10
+LOG (VoskAPI:RemoveOrphanNodes():nnet-nnet.cc:948) Removed 0 orphan nodes.
+LOG (VoskAPI:RemoveOrphanComponents():nnet-nnet.cc:847) Removing 0 orphan components.
+LOG (VoskAPI:ReadDataFiles():model.cc:248) Loading i-vector extractor from vosk-model-small-pl-0.22/ivector/final.ie
+LOG (VoskAPI:ComputeDerivedVars():ivector-extractor.cc:183) Computing derived variables for iVector extractor
+LOG (VoskAPI:ComputeDerivedVars():ivector-extractor.cc:204) Done.
+LOG (VoskAPI:ReadDataFiles():model.cc:282) Loading HCL and G from vosk-model-small-pl-0.22/graph/HCLr.fst vosk-model-small-pl-0.22/graph/Gr.fst
+LOG (VoskAPI:ReadDataFiles():model.cc:308) Loading winfo vosk-model-small-pl-0.22/graph/phones/word_boundary.int
+LOG (VoskAPI:UpdateGrammarFst():recognizer.cc:287) ["dodaj fotoradar", "dodaj fotoradar sze\\u015b\\u0107dziesi\\u0105t", "anuluj", "[unk]"]
+WARNING (VoskAPI:UpdateGrammarFst():recognizer.cc:308) Ignoring word missing in vocabulary: 'sze\\u015b\\u0107dziesi\\u0105t'
+LOG (VoskAPI:Estimate():language_model.cc:142) Estimating language model with ngram-order=2, discount=0.5
+LOG (VoskAPI:OutputToFst():language_model.cc:209) Created language model with 5 states and 9 arcs.
+grammar ok
