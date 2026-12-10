@@ -62,7 +62,6 @@ class MainActivity : Activity() {
     private lateinit var reportsBox: LinearLayout
     private lateinit var reportsHeader: TextView
     private lateinit var startBtn: Button
-    private var panicBtn: Button? = null
     private val countryBoxes = LinkedHashMap<String, CheckBox>()
     @Volatile private var downloading = false
     @Volatile private var downloadStatus = ""
@@ -249,9 +248,23 @@ class MainActivity : Activity() {
 
         // Dodane fotoradary
         val mine = card(root, "Dodane fotoradary")
-        mine.addView(bigButton("＋  DODAJ FOTORADAR TUTAJ", RED, 70) { addHere() })
-        mine.addView(bigButton("⏻  PANIC – zamknij" + (if (Prefs.panicUninstall(this)) " i odinstaluj" else ""),
-            Color.parseColor("#37474F"), 56) { panic() }.also { panicBtn = it })
+        mine.addView(bigButton("＋  DODAJ FOTORADAR TUTAJ", RED, 96) { addHere() }.also { it.textSize = 21f })
+        val panicRow = LinearLayout(this)
+        panicRow.orientation = LinearLayout.HORIZONTAL
+        panicRow.layoutParams = lp(10)
+        val closeBtn = bigButton("⏻  ZAMKNIJ", Color.parseColor("#37474F"), 60) { panic(false) }
+        val cl = LinearLayout.LayoutParams(0, dp(60), 1f)
+        cl.rightMargin = dp(5)
+        closeBtn.layoutParams = cl
+        val delBtn = bigButton("🗑  ODINSTALUJ", Color.parseColor("#4E342E"), 60) { panic(true) }
+        val dl = LinearLayout.LayoutParams(0, dp(60), 1f)
+        dl.leftMargin = dp(5)
+        delBtn.layoutParams = dl
+        closeBtn.textSize = 16f
+        delBtn.textSize = 16f
+        panicRow.addView(closeBtn)
+        panicRow.addView(delBtn)
+        mine.addView(panicRow)
         reportsHeader = text("", 13.5f, MUTED)
         reportsHeader.layoutParams = lp(8)
         mine.addView(reportsHeader)
@@ -274,21 +287,10 @@ class MainActivity : Activity() {
             if (LiveState.running) Toast.makeText(this, "Zatrzymaj i uruchom ponownie, żeby zmienić", Toast.LENGTH_LONG).show()
         }
         set.addView(sw)
-        val psw = Switch(this)
-        psw.text = "PANIC także odinstalowuje aplikację\n(Android poprosi o jedno potwierdzenie)"
-        psw.textSize = 15.5f
-        psw.setTextColor(TEXT)
-        psw.isChecked = Prefs.panicUninstall(this)
-        psw.setPadding(0, dp(10), 0, dp(4))
-        psw.setOnCheckedChangeListener { _, checked ->
-            Prefs.setPanicUninstall(this, checked)
-            panicBtn?.text = "⏻  PANIC – zamknij" + (if (checked) " i odinstaluj" else "")
-        }
-        set.addView(psw)
         set.addView(flatButton("🔊   Test dźwięku") { testSound() })
         set.addView(flatButton("🔋   Wyłącz oszczędzanie baterii") { askBattery() })
         val note = text(
-            "Ostrzeżenia: 500 m przed fotoradarem – komunikat głosowy (odległość i ograniczenie), 150 m przed – podwójny wysoki sygnał. " +
+            "Ostrzeżenia: 500 m przed fotoradarem – długi sygnał i komunikat (odległość i ograniczenie), 150 m przed – dwa sygnały. " +
                     "Przekroczenie prędkości tylko na autostradzie powyżej 85 km/h. " +
                     "Limit na ekranie: ciężarówka pow. 7,5 t (DE 60/80, PL 70/80, CZ 80, AT 70/80) " +
                     "lub niższy znak z OSM. Dane mogą być niepełne – decyduje znak na drodze.", 12f, MUTED
@@ -607,13 +609,13 @@ class MainActivity : Activity() {
     // ---------- Panic ----------
 
     /** Natychmiast zatrzymuje ostrzeganie, zamyka aplikację i (opcjonalnie) otwiera odinstalowanie. */
-    private fun panic() {
+    private fun panic(uninstall: Boolean) {
         try {
             stopService(Intent(this, MonitorService::class.java))
         } catch (_: Exception) {
         }
         LiveState.running = false
-        if (Prefs.panicUninstall(this)) {
+        if (uninstall) {
             try {
                 startActivity(
                     Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName"))

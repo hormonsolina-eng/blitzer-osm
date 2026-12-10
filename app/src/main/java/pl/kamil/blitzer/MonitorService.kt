@@ -195,8 +195,7 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
     }
 
     /** Wyraźne, wysokie piknięcia (generowane, głośność alarmu – słychać nawet na ściszonym telefonie). */
-    fun beep(times: Int = 1, freq: Double = 3000.0) {
-        val toneMs = 130
+    fun beep(times: Int = 1, freq: Double = 3000.0, toneMs: Int = 130) {
         val gapMs = 90
         muteMic((times * (toneMs + gapMs) + 400).toLong())
         Thread {
@@ -300,7 +299,9 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
                 warned[c.id] = now
                 val lim = listOfNotNull(c.maxspeed, limit).minOrNull()
                 val meters = ((d / 50).roundToInt() * 50).coerceAtLeast(200)
-                speak("Fotoradar za $meters metrów." + (lim?.let { " Ograniczenie $it kilometrów na godzinę." } ?: ""))
+                val text = "Fotoradar za $meters metrów." + (lim?.let { " Ograniczenie $it kilometrów na godzinę." } ?: "")
+                beep(1, 2600.0, 650)
+                handler.postDelayed({ speak(text) }, 900)
             }
             val wNear = warnedNear[c.id]
             if (d <= NEAR_DIST && (wNear == null || now - wNear > 10 * 60_000)) {
@@ -432,6 +433,5 @@ object Prefs {
     fun setCountries(ctx: Context, s: Set<String>) =
         sp(ctx).edit().putString("countries", s.joinToString(",")).apply()
     fun tolerance(ctx: Context) = sp(ctx).getInt("tol", 3)
-    fun panicUninstall(ctx: Context) = sp(ctx).getBoolean("panicUninstall", true)
-    fun setPanicUninstall(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("panicUninstall", v).apply()
+
 }
