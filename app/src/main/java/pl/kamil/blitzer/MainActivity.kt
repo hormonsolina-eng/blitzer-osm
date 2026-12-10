@@ -62,6 +62,7 @@ class MainActivity : Activity() {
     private lateinit var reportsBox: LinearLayout
     private lateinit var reportsHeader: TextView
     private lateinit var startBtn: Button
+    private var panicBtn: Button? = null
     private val countryBoxes = LinkedHashMap<String, CheckBox>()
     @Volatile private var downloading = false
     @Volatile private var downloadStatus = ""
@@ -249,6 +250,8 @@ class MainActivity : Activity() {
         // Dodane fotoradary
         val mine = card(root, "Dodane fotoradary")
         mine.addView(bigButton("＋  DODAJ FOTORADAR TUTAJ", RED, 70) { addHere() })
+        mine.addView(bigButton("⏻  PANIC – zamknij" + (if (Prefs.panicUninstall(this)) " i odinstaluj" else ""),
+            Color.parseColor("#37474F"), 56) { panic() }.also { panicBtn = it })
         reportsHeader = text("", 13.5f, MUTED)
         reportsHeader.layoutParams = lp(8)
         mine.addView(reportsHeader)
@@ -271,10 +274,21 @@ class MainActivity : Activity() {
             if (LiveState.running) Toast.makeText(this, "Zatrzymaj i uruchom ponownie, żeby zmienić", Toast.LENGTH_LONG).show()
         }
         set.addView(sw)
+        val psw = Switch(this)
+        psw.text = "PANIC także odinstalowuje aplikację\n(Android poprosi o jedno potwierdzenie)"
+        psw.textSize = 15.5f
+        psw.setTextColor(TEXT)
+        psw.isChecked = Prefs.panicUninstall(this)
+        psw.setPadding(0, dp(10), 0, dp(4))
+        psw.setOnCheckedChangeListener { _, checked ->
+            Prefs.setPanicUninstall(this, checked)
+            panicBtn?.text = "⏻  PANIC – zamknij" + (if (checked) " i odinstaluj" else "")
+        }
+        set.addView(psw)
         set.addView(flatButton("🔊   Test dźwięku") { testSound() })
         set.addView(flatButton("🔋   Wyłącz oszczędzanie baterii") { askBattery() })
         val note = text(
-            "Ostrzeżenia: fotoradar 500 m przed – dźwięk i komunikat, 100 m przed – sam dźwięk. " +
+            "Ostrzeżenia: 500 m przed fotoradarem – komunikat głosowy (odległość i ograniczenie), 150 m przed – podwójny wysoki sygnał. " +
                     "Przekroczenie prędkości tylko na autostradzie powyżej 85 km/h. " +
                     "Limit na ekranie: ciężarówka pow. 7,5 t (DE 60/80, PL 70/80, CZ 80, AT 70/80) " +
                     "lub niższy znak z OSM. Dane mogą być niepełne – decyduje znak na drodze.", 12f, MUTED
@@ -590,6 +604,27 @@ class MainActivity : Activity() {
         contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
     }
 
+    // ---------- Panic ----------
+
+    /** Natychmiast zatrzymuje ostrzeganie, zamyka aplikację i (opcjonalnie) otwiera odinstalowanie. */
+    private fun panic() {
+        try {
+            stopService(Intent(this, MonitorService::class.java))
+        } catch (_: Exception) {
+        }
+        LiveState.running = false
+        if (Prefs.panicUninstall(this)) {
+            try {
+                startActivity(
+                    Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Exception) {
+            }
+        }
+        finishAndRemoveTask()
+    }
+
     // ---------- Inne ----------
 
     private fun testSound() {
@@ -598,7 +633,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Najpierw START", Toast.LENGTH_SHORT).show(); return
         }
         svc.beep(2)
-        handler.postDelayed({ svc.speak("Fotoradar. Limit 60.") }, 800)
+        handler.postDelayed({ svc.speak("Fotoradar za 500 metrów. Ograniczenie 60 kilometrów na godzinę.") }, 800)
     }
 
     private fun askBattery() {

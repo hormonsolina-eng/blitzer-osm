@@ -16,7 +16,8 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.media.AudioAttributes
 import android.media.AudioManager
-import android.media.ToneGenerator
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
@@ -26,7 +27,9 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
 import java.util.concurrent.Executors
+import kotlin.math.PI
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener, VoiceCommands.Listener {
 
@@ -37,7 +40,7 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
         const val ACTION_STOP = "pl.kamil.blitzer.STOP"
         const val ACTION_ADD = "pl.kamil.blitzer.ADD"
         const val WARN_DIST = 500.0
-        const val NEAR_DIST = 100.0
+        const val NEAR_DIST = 150.0
         const val MOTORWAY_MAX = 85.0
     }
 
@@ -47,7 +50,6 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
     private lateinit var lm: LocationManager
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var tone: ToneGenerator? = null
     private var voice: VoiceCommands? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -89,7 +91,6 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
             it.acquire(14 * 60 * 60 * 1000L)
         }
 
-        tone = try { ToneGenerator(AudioManager.STREAM_MUSIC, 100) } catch (_: Exception) { null }
         tts = TextToSpeech(this, this)
 
         exec.execute { CameraDb.ensureLoaded(this) }
@@ -130,7 +131,6 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
         voice?.stop()
         voice = null
         tts?.shutdown()
-        tone?.release()
         exec.shutdownNow()
         wakeLock?.let { if (it.isHeld) it.release() }
         instance = null
@@ -151,37 +151,95 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
             )
             t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
-                    handler.post { voice?.pause(true) }
+                    handler.post { muteMic(15_000) }
                 }
 
                 override fun onDone(utteranceId: String?) {
-                    handler.postDelayed({ voice?.pause(false) }, 500)
+                    handler.post { muteMic(500, replace = true) }
+                }
+
+                override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                    handler.post { muteMic(500, replace = true) }
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
-                    handler.postDelayed({ voice?.pause(false) }, 500)
+                    handler.post { muteMic(500, replace = true) }
                 }
             })
             ttsReady = true
         }
     }
 
+    // Mikrofon wyciszony na czas własnych komunikatów, żeby aplikacja nie słyszała sama siebie.
+    // Zawsze z limitem czasu – mikrofon nigdy nie zostaje wyłączony na stałe.
+    private var micMutedUntil = 0L
+    private val unmute = Runnable {
+        if (System.currentTimeMillis() >= micMutedUntil - 30) voice?.pause(false)
+    }
+
+    private fun muteMic(ms: Long, replace: Boolean = false) {
+        val until = System.currentTimeMillis() + ms
+        if (replace || until > micMutedUntil) micMutedUntil = until
+        voice?.pause(true)
+        handler.removeCallbacks(unmute)
+        handler.postDelayed(unmute, micMutedUntil - System.currentTimeMillis() + 20)
+    }
+
     fun speak(text: String) {
         LiveState.message = text
         if (!ttsReady) return
-        voice?.pause(true)
+        muteMic(15_000)
         utter++
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "u$utter")
     }
 
-    fun beep(times: Int = 1) {
-        val t = tone ?: return
-        voice?.pause(true)
-        for (i in 0 until times) {
-            handler.postDelayed({ t.startTone(ToneGenerator.TONE_PROP_BEEP2, 250) }, i * 350L)
-        }
-        if (!ttsReady) handler.postDelayed({ voice?.pause(false) }, times * 350L + 300)
+    /** Wyraźne, wysokie piknięcia (generowane, głośność alarmu – słychać nawet na ściszonym telefonie). */
+    fun beep(times: Int = 1, freq: Double = 3000.0) {
+        val toneMs = 130
+        val gapMs = 90
+        muteMic((times * (toneMs + gapMs) + 400).toLong())
+        Thread {
+            try {
+                val sr = 44100
+                val n = sr * toneMs / 1000
+                val gap = sr * gapMs / 1000
+                val total = times * n + (times - 1) * gap
+                val buf = ShortArray(total)
+                val fade = (sr * 0.006).toInt()
+                for (k in 0 until times) {
+                    val off = k * (n + gap)
+                    for (i in 0 until n) {
+                        val env = minOf(1.0, minOf(i, n - 1 - i).toDouble() / fade)
+                        val v = sin(2.0 * PI * freq * i / sr) * env * 0.95
+                        buf[off + i] = (v * Short.MAX_VALUE).toInt().toShort()
+                    }
+                }
+                val track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sr)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setBufferSizeInBytes(total * 2)
+                    .build()
+                track.write(buf, 0, total)
+                track.play()
+                Thread.sleep(total * 1000L / sr + 150)
+                track.stop()
+                track.release()
+            } catch (_: Exception) {
+            }
+        }.start()
     }
 
     // ---------- Lokalizacja ----------
@@ -241,16 +299,14 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
             if (d <= WARN_DIST && d > NEAR_DIST && (w500 == null || now - w500 > 10 * 60_000)) {
                 warned[c.id] = now
                 val lim = listOfNotNull(c.maxspeed, limit).minOrNull()
-                beep(2)
-                handler.postDelayed({
-                    speak("Fotoradar." + (lim?.let { " Limit $it." } ?: ""))
-                }, 800)
+                val meters = ((d / 50).roundToInt() * 50).coerceAtLeast(200)
+                speak("Fotoradar za $meters metrów." + (lim?.let { " Ograniczenie $it kilometrów na godzinę." } ?: ""))
             }
-            val w100 = warnedNear[c.id]
-            if (d <= NEAR_DIST && (w100 == null || now - w100 > 10 * 60_000)) {
+            val wNear = warnedNear[c.id]
+            if (d <= NEAR_DIST && (wNear == null || now - wNear > 10 * 60_000)) {
                 warnedNear[c.id] = now
                 warned[c.id] = now
-                beep(3)
+                beep(2)
             }
         }
         LiveState.nearest = nearestTxt
@@ -376,4 +432,6 @@ object Prefs {
     fun setCountries(ctx: Context, s: Set<String>) =
         sp(ctx).edit().putString("countries", s.joinToString(",")).apply()
     fun tolerance(ctx: Context) = sp(ctx).getInt("tol", 3)
+    fun panicUninstall(ctx: Context) = sp(ctx).getBoolean("panicUninstall", true)
+    fun setPanicUninstall(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("panicUninstall", v).apply()
 }
