@@ -1,0 +1,10 @@
+anuluj.wav grammar anuluj
+anuluj.wav free 
+dodaj_fotoradar.wav grammar dodaj fotoradar
+dodaj_fotoradar.wav free woda i fotoradar
+dodaj_fotoradar_osiemdziesiąt.wav grammar dodaj fotoradar osiemdziesiąt
+dodaj_fotoradar_osiemdziesiąt.wav free woda i fotoradar się się
+dodaj_fotoradar_sześćdziesiąt.wav grammar dodaj fotoradar sześćdziesiąt
+dodaj_fotoradar_sześćdziesiąt.wav free woda i fotoradar się
+fotoradar_za_pięćset_metrów.wav grammar fotoradar
+fotoradar_za_pięćset_metrów.wav free fotoradary pięćset metrów
