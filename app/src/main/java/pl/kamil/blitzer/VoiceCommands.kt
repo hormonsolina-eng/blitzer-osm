@@ -1,19 +1,27 @@
 package pl.kamil.blitzer
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Handler
+import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
-import org.vosk.android.RecognitionListener
-import org.vosk.android.SpeechService
 import org.vosk.android.StorageService
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.sqrt
 
 /**
- * Ciągłe nasłuchiwanie offline (Vosk, model polski).
- * Rozpoznaje tylko komendy: "dodaj fotoradar", "dodaj fotoradar sześćdziesiąt", "anuluj".
+ * Ciągłe nasłuchiwanie offline (Vosk, model polski) z własną pętlą mikrofonu,
+ * żeby było widać poziom dźwięku i co aplikacja słyszy.
+ * Komendy: "dodaj fotoradar", "dodaj fotoradar sześćdziesiąt", "anuluj".
  */
-class VoiceCommands(private val ctx: Context, private val listener: Listener) : RecognitionListener {
+class VoiceCommands(private val ctx: Context, private val listener: Listener) {
 
     interface Listener {
         fun onFotoradarHeard()
@@ -22,23 +30,16 @@ class VoiceCommands(private val ctx: Context, private val listener: Listener) : 
         fun onVoiceStatus(status: String)
     }
 
+    private val main = Handler(Looper.getMainLooper())
     private var model: Model? = null
-    private var service: SpeechService? = null
     @Volatile private var stopped = false
+    @Volatile private var paused = false
+    private var thread: Thread? = null
 
     companion object {
-        val NUMBERS: Map<Int, String> = linkedMapOf(
-            30 to "trzydzieści",
-            40 to "czterdzieści",
-            50 to "pięćdziesiąt",
-            60 to "sześćdziesiąt",
-            70 to "siedemdziesiąt",
-            80 to "osiemdziesiąt",
-            90 to "dziewięćdziesiąt",
-            100 to "sto",
-            110 to "sto dziesięć",
-            120 to "sto dwadzieścia",
-            130 to "sto trzydzieści"
+        val NUMBERS: List<String> = listOf(
+            "trzydzieści", "czterdzieści", "pięćdziesiąt", "sześćdziesiąt", "siedemdziesiąt",
+            "osiemdziesiąt", "dziewięćdziesiąt", "sto", "sto dziesięć", "sto dwadzieścia", "sto trzydzieści"
         )
         private val WORD_VALUES = mapOf(
             "dziesięć" to 10, "dwadzieścia" to 20, "trzydzieści" to 30, "czterdzieści" to 40,
@@ -57,7 +58,7 @@ class VoiceCommands(private val ctx: Context, private val listener: Listener) : 
         val arr = JSONArray()
         arr.put("dodaj fotoradar")
         arr.put("anuluj")
-        for (w in NUMBERS.values) arr.put("dodaj fotoradar $w")
+        for (w in NUMBERS) arr.put("dodaj fotoradar $w")
         arr.put("[unk]")
         return arr.toString()
     }
@@ -79,37 +80,93 @@ class VoiceCommands(private val ctx: Context, private val listener: Listener) : 
             })
     }
 
+    @SuppressLint("MissingPermission")
     private fun begin(m: Model) {
-        try {
-            val rec = Recognizer(m, 16000.0f, grammar())
-            val s = SpeechService(rec, 16000.0f)
-            service = s
-            s.startListening(this)
-            listener.onVoiceStatus("słucham („dodaj fotoradar 60”)")
-        } catch (e: Exception) {
-            listener.onVoiceStatus("błąd mikrofonu: ${e.message}")
+        val t = Thread {
+            var rec: AudioRecord? = null
+            var recognizer: Recognizer? = null
+            try {
+                val sr = 16000
+                recognizer = Recognizer(m, sr.toFloat(), grammar())
+                val minBuf = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                rec = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION, sr,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, max(minBuf, sr)
+                )
+                if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                    post { listener.onVoiceStatus("mikrofon niedostępny") }
+                    return@Thread
+                }
+                rec.startRecording()
+                post { listener.onVoiceStatus("słucham („dodaj fotoradar 60”)") }
+                val buf = ShortArray(sr / 10) // 100 ms
+                var wasPaused = false
+                var lastLevelPost = 0L
+                var silentSince = System.currentTimeMillis()
+                while (!stopped) {
+                    val n = rec.read(buf, 0, buf.size)
+                    if (n <= 0) continue
+                    var sum = 0.0
+                    for (i in 0 until n) sum += buf[i].toDouble() * buf[i]
+                    val rms = sqrt(sum / n)
+                    val db = if (rms < 1) -90.0 else 20 * log10(rms / 32768.0)
+                    val now = System.currentTimeMillis()
+                    if (rms > 3) silentSince = now
+                    if (now - lastLevelPost > 300) {
+                        lastLevelPost = now
+                        LiveState.micDb = db
+                        LiveState.micSilent = now - silentSince > 5000
+                    }
+                    if (paused) {
+                        wasPaused = true
+                        continue
+                    }
+                    if (wasPaused) {
+                        recognizer.reset()
+                        wasPaused = false
+                    }
+                    if (recognizer.acceptWaveForm(buf, n)) {
+                        val text = JSONObject(recognizer.result).optString("text")
+                        if (text.isNotBlank() && text != "[unk]") {
+                            LiveState.heard = text
+                            LiveState.heardAt = now
+                        }
+                        post { handle(text) }
+                    } else {
+                        val p = JSONObject(recognizer.partialResult).optString("partial")
+                        if (p.isNotBlank() && p != "[unk]") {
+                            LiveState.heard = "$p…"
+                            LiveState.heardAt = now
+                        }
+                        if (p.contains("dodaj")) post { listener.onFotoradarHeard() }
+                    }
+                }
+            } catch (e: Exception) {
+                post { listener.onVoiceStatus("błąd mikrofonu: ${e.message}") }
+            } finally {
+                try { rec?.stop() } catch (_: Exception) {}
+                try { rec?.release() } catch (_: Exception) {}
+                try { recognizer?.close() } catch (_: Exception) {}
+            }
         }
+        t.name = "voice"
+        t.start()
+        thread = t
+    }
+
+    private fun post(r: () -> Unit) {
+        main.post { if (!stopped) r() }
     }
 
     fun pause(p: Boolean) {
-        try {
-            service?.setPause(p)
-        } catch (_: Exception) {
-        }
+        paused = p
     }
 
     fun stop() {
         stopped = true
-        try {
-            service?.stop()
-            service?.shutdown()
-        } catch (_: Exception) {
-        }
-        service = null
-        try {
-            model?.close()
-        } catch (_: Exception) {
-        }
+        try { thread?.join(500) } catch (_: Exception) {}
+        thread = null
+        try { model?.close() } catch (_: Exception) {}
         model = null
     }
 
@@ -117,39 +174,11 @@ class VoiceCommands(private val ctx: Context, private val listener: Listener) : 
         val words = text.trim().split(" ").filter { it.isNotBlank() && it != "[unk]" }
         if (words.isEmpty()) return
         val i = words.indexOf("dodaj")
-        if (i >= 0 && i + 1 < words.size && words[i + 1] == "fotoradar") {
-            listener.onAddCamera(parseNumber(words.drop(i + 2)))
+        if (i >= 0 && words.drop(i + 1).contains("fotoradar")) {
+            val f = words.indexOf("fotoradar")
+            listener.onAddCamera(parseNumber(words.drop(f + 1)))
         } else if (words.contains("anuluj")) {
             listener.onCancel()
         }
-    }
-
-    override fun onPartialResult(hypothesis: String?) {
-        if (hypothesis == null) return
-        try {
-            val t = JSONObject(hypothesis).optString("partial")
-            if (t.contains("dodaj")) listener.onFotoradarHeard()
-        } catch (_: Exception) {
-        }
-    }
-
-    override fun onResult(hypothesis: String?) {
-        if (hypothesis == null) return
-        try {
-            handle(JSONObject(hypothesis).optString("text"))
-        } catch (_: Exception) {
-        }
-    }
-
-    override fun onFinalResult(hypothesis: String?) {
-        onResult(hypothesis)
-    }
-
-    override fun onError(exception: Exception?) {
-        listener.onVoiceStatus("błąd: ${exception?.message}")
-    }
-
-    override fun onTimeout() {
-        listener.onVoiceStatus("przerwa (timeout)")
     }
 }

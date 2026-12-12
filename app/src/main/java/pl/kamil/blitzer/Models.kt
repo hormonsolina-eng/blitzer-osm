@@ -51,6 +51,10 @@ object LiveState {
     @Volatile var country = ""
     @Volatile var nearest = "—"
     @Volatile var voice = "wyłączone"
+    @Volatile var micDb = -90.0
+    @Volatile var micSilent = false
+    @Volatile var heard = ""
+    @Volatile var heardAt = 0L
     @Volatile var lastLat = Double.NaN
     @Volatile var lastLon = Double.NaN
     @Volatile var lastBearing = Double.NaN

@@ -60,6 +60,8 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
     private val warnedNear = HashMap<Long, Long>()
     private var overCount = 0
     private var lastOverAlert = 0L
+    private var lastChime = 0L
+    private var overLevelPrev = 0
     private var lastNotif = 0L
     private var utter = 0
 
@@ -199,26 +201,14 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "u$utter")
     }
 
-    /** Wyraźne, wysokie piknięcia (generowane, głośność alarmu – słychać nawet na ściszonym telefonie). */
-    fun beep(times: Int = 1, freq: Double = 3000.0, toneMs: Int = 130) {
-        val gapMs = 90
-        muteMic((times * (toneMs + gapMs) + 400).toLong())
+    private val SR = 44100
+
+    /** Odtwarza wygenerowany dźwięk na głośności alarmu (słychać nawet na ściszonym telefonie). */
+    private fun playPcm(build: () -> ShortArray) {
         Thread {
             try {
-                val sr = 44100
-                val n = sr * toneMs / 1000
-                val gap = sr * gapMs / 1000
-                val total = times * n + (times - 1) * gap
-                val buf = ShortArray(total)
-                val fade = (sr * 0.006).toInt()
-                for (k in 0 until times) {
-                    val off = k * (n + gap)
-                    for (i in 0 until n) {
-                        val env = minOf(1.0, minOf(i, n - 1 - i).toDouble() / fade)
-                        val v = sin(2.0 * PI * freq * i / sr) * env * 0.95
-                        buf[off + i] = (v * Short.MAX_VALUE).toInt().toShort()
-                    }
-                }
+                val buf = build()
+                val total = buf.size
                 val track = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
@@ -229,7 +219,7 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
                     .setAudioFormat(
                         AudioFormat.Builder()
                             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(sr)
+                            .setSampleRate(SR)
                             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                             .build()
                     )
@@ -238,12 +228,76 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
                     .build()
                 track.write(buf, 0, total)
                 track.play()
-                Thread.sleep(total * 1000L / sr + 150)
+                Thread.sleep(total * 1000L / SR + 150)
                 track.stop()
                 track.release()
             } catch (_: Exception) {
             }
         }.start()
+    }
+
+    /** Wyraźne, wysokie piknięcia. */
+    fun beep(times: Int = 1, freq: Double = 3000.0, toneMs: Int = 130) {
+        val gapMs = 90
+        muteMic((times * (toneMs + gapMs) + 400).toLong())
+        playPcm {
+            val n = SR * toneMs / 1000
+            val gap = SR * gapMs / 1000
+            val total = times * n + (times - 1) * gap
+            val buf = ShortArray(total)
+            val fade = (SR * 0.006).toInt()
+            for (k in 0 until times) {
+                val off = k * (n + gap)
+                for (i in 0 until n) {
+                    val env = minOf(1.0, minOf(i, n - 1 - i).toDouble() / fade)
+                    val v = sin(2.0 * PI * freq * i / SR) * env * 0.95
+                    buf[off + i] = (v * Short.MAX_VALUE).toInt().toShort()
+                }
+            }
+            buf
+        }
+    }
+
+    /** Delikatny dzwoneczek (dwa wygasające dźwięki). */
+    fun chime() {
+        muteMic(1500)
+        playPcm {
+            val noteLen = (SR * 0.55).toInt()
+            val offset2 = (SR * 0.18).toInt()
+            val total = offset2 + noteLen
+            val out = DoubleArray(total)
+            for ((start, f) in listOf(0 to 1760.0, offset2 to 2349.0)) {
+                for (i in 0 until noteLen) {
+                    val t = i.toDouble() / SR
+                    val env = kotlin.math.exp(-t * 7.0) * minOf(1.0, i / (SR * 0.003))
+                    val v = sin(2 * PI * f * t) + 0.35 * sin(2 * PI * f * 2.76 * t) * kotlin.math.exp(-t * 12.0)
+                    out[start + i] += v * env * 0.45
+                }
+            }
+            ShortArray(total) { (out[it].coerceIn(-1.0, 1.0) * Short.MAX_VALUE).toInt().toShort() }
+        }
+    }
+
+    /** Sygnał jak w karetce (wycie modulowane), ok. 1 sekundy. */
+    fun siren(seconds: Double = 1.0) {
+        muteMic((seconds * 1000).toLong() + 400)
+        playPcm {
+            val total = (SR * seconds).toInt()
+            val buf = ShortArray(total)
+            var phase = 0.0
+            val fade = (SR * 0.01).toInt()
+            for (i in 0 until total) {
+                val t = i.toDouble() / SR
+                // szybkie "yelp": częstotliwość 900–1700 Hz, 4 razy na sekundę
+                val f = 1300.0 + 400.0 * sin(2 * PI * 4.0 * t)
+                phase += 2 * PI * f / SR
+                val env = minOf(1.0, minOf(i, total - 1 - i).toDouble() / fade)
+                // lekko "kwadratowy" ton – bardziej przenikliwy
+                val v = (sin(phase) + 0.3 * sin(3 * phase)) / 1.3
+                buf[i] = (v * env * 0.95 * Short.MAX_VALUE).toInt().toShort()
+            }
+            buf
+        }
     }
 
     // ---------- Lokalizacja ----------
@@ -274,15 +328,26 @@ class MonitorService : Service(), LocationListener, TextToSpeech.OnInitListener,
         LiveState.roadError = matcher.lastError
         LiveState.country = country ?: "?"
 
-        // Przekroczenie prędkości – tylko na autostradzie i powyżej 85 km/h
+        // Przekroczenie prędkości – tylko na autostradzie:
+        // 86–90 km/h – dzwoneczek, od 91 km/h – sygnał jak w karetce + komunikat
         val onMotorway = way?.highway == "motorway"
-        val over = onMotorway && speedKmh > MOTORWAY_MAX
-        LiveState.over = over
-        if (over) overCount++ else overCount = 0
-        if (overCount >= 3 && now - lastOverAlert > 20_000) {
+        val kmh = speedKmh.roundToInt()
+        val level = when {
+            !onMotorway -> 0
+            kmh >= 91 -> 2
+            kmh >= 86 -> 1
+            else -> 0
+        }
+        LiveState.over = level > 0
+        if (level == overLevelPrev && level > 0) overCount++ else overCount = if (level > 0) 1 else 0
+        overLevelPrev = level
+        if (level == 2 && overCount >= 2 && now - lastOverAlert > 15_000) {
             lastOverAlert = now
-            beep(1)
-            speak("Za szybko.")
+            siren(1.0)
+            handler.postDelayed({ speak("Zwolnij. $kmh kilometrów na godzinę.") }, 1100)
+        } else if (level == 1 && overCount >= 2 && now - lastChime > 30_000) {
+            lastChime = now
+            chime()
         }
 
         // Fotoradary przed Tobą: 500 m – dźwięk + komunikat, 100 m – sam dźwięk

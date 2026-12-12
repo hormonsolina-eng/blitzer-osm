@@ -302,7 +302,7 @@ class MainActivity : Activity() {
         set.addView(flatButton("🔋   Wyłącz oszczędzanie baterii") { askBattery() })
         val note = text(
             "Ostrzeżenia: 500 m przed fotoradarem – długi sygnał i komunikat (odległość i ograniczenie), 150 m przed – dwa sygnały. " +
-                    "Przekroczenie prędkości tylko na autostradzie powyżej 85 km/h. " +
+                    "Prędkość (tylko autostrada): 86–90 km/h dzwoneczek, od 91 km/h sygnał jak w karetce i komunikat. " +
                     "Limit na ekranie: ciężarówka pow. 7,5 t (DE 60/80, PL 70/80, CZ 80, AT 70/80) " +
                     "lub niższy znak z OSM. Dane mogą być niepełne – decyduje znak na drodze.", 12f, MUTED
         )
@@ -353,7 +353,7 @@ class MainActivity : Activity() {
             else "${LiveState.country}  ·  brak danych o drodze (serwer map nie odpowiada, ponowię)"
             rowRoad.setTextColor(if (LiveState.road == "—" && err != null) AMBER else TEXT)
             rowCam.text = "Najbliższy przed Tobą: ${LiveState.nearest}"
-            rowVoice.text = "Głos: ${LiveState.voice}"
+            rowVoice.text = voiceText()
             rowMsg.text = if (LiveState.message.isBlank()) "—" else LiveState.message
         } else {
             speedTv.text = "—"
@@ -429,6 +429,18 @@ class MainActivity : Activity() {
             more.layoutParams = lp(6)
             reportsBox.addView(more)
         }
+    }
+
+    private fun voiceText(): String {
+        val v = LiveState.voice
+        if (!v.startsWith("słucham")) return "Głos: $v"
+        val db = LiveState.micDb
+        val bars = (((db + 60) / 50) * 10).toInt().coerceIn(0, 10)
+        val meter = "▮".repeat(bars) + "▯".repeat(10 - bars)
+        val heard = if (LiveState.heard.isNotBlank() && System.currentTimeMillis() - LiveState.heardAt < 20_000)
+            "\nSłyszę: „${LiveState.heard}”" else ""
+        val silent = if (LiveState.micSilent) "\n⚠ Mikrofon nic nie odbiera – telefon go blokuje" else ""
+        return "Głos: $v\nMikrofon: $meter$heard$silent"
     }
 
     // ---------- Uprawnienia i start ----------
@@ -655,8 +667,13 @@ class MainActivity : Activity() {
         if (svc == null) {
             Toast.makeText(this, "Najpierw START", Toast.LENGTH_SHORT).show(); return
         }
-        svc.beep(2)
-        handler.postDelayed({ svc.speak("Fotoradar za 500 metrów. Ograniczenie 60 kilometrów na godzinę.") }, 800)
+        // kolejno: 500 m, 150 m, dzwoneczek (86–90), karetka (91+)
+        svc.beep(1, 2600.0, 650)
+        handler.postDelayed({ svc.speak("Fotoradar za 500 metrów. Ograniczenie 60 kilometrów na godzinę.") }, 900)
+        handler.postDelayed({ svc.beep(2) }, 6500)
+        handler.postDelayed({ svc.chime() }, 8500)
+        handler.postDelayed({ svc.siren(1.0) }, 10500)
+        handler.postDelayed({ svc.speak("Zwolnij. 92 kilometrów na godzinę.") }, 11700)
     }
 
     private fun askBattery() {
