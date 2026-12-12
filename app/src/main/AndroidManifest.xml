@@ -31,6 +31,24 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ReviewActivity"
+            android:exported="false"
+            android:launchMode="singleTop" />
+
+        <activity
+            android:name=".OsmAuthActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="blitzerosm" android:host="oauth" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".MonitorService"
             android:exported="false"

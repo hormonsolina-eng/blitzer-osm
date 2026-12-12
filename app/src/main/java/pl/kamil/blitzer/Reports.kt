@@ -25,7 +25,7 @@ object Reports {
                         Report(
                             o.getLong("id"), o.getDouble("lat"), o.getDouble("lon"),
                             o.optDouble("b", 0.0), if (m > 0) m else null,
-                            o.optLong("t"), o.optString("s")
+                            o.optLong("t"), o.optString("s"), o.optString("st", "new")
                         )
                     )
                 }
@@ -42,7 +42,7 @@ object Reports {
             val o = JSONObject()
             o.put("id", r.id); o.put("lat", r.lat); o.put("lon", r.lon)
             o.put("b", r.bearing); o.put("m", r.maxspeed ?: 0)
-            o.put("t", r.time); o.put("s", r.source)
+            o.put("t", r.time); o.put("s", r.source); o.put("st", r.status)
             arr.put(o)
         }
         File(ctx.filesDir, FILE).writeText(arr.toString())
@@ -53,6 +53,16 @@ object Reports {
     fun add(ctx: Context, r: Report) {
         synchronized(lock) {
             val l = load(ctx); l.add(r); save(ctx, l)
+        }
+        CameraDb.rebuild(ctx)
+    }
+
+    fun update(ctx: Context, r: Report) {
+        synchronized(lock) {
+            val l = load(ctx)
+            val i = l.indexOfFirst { it.id == r.id }
+            if (i >= 0) l[i] = r else l.add(r)
+            save(ctx, l)
         }
         CameraDb.rebuild(ctx)
     }

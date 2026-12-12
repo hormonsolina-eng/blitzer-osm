@@ -24,6 +24,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -62,6 +63,8 @@ class MainActivity : Activity() {
     private lateinit var reportsBox: LinearLayout
     private lateinit var reportsHeader: TextView
     private lateinit var startBtn: Button
+    private lateinit var osmStatusTv: TextView
+    private lateinit var osmLoginBtn: Button
     private val countryBoxes = LinkedHashMap<String, CheckBox>()
     @Volatile private var downloading = false
     @Volatile private var downloadStatus = ""
@@ -271,6 +274,9 @@ class MainActivity : Activity() {
         reportsBox = LinearLayout(this)
         reportsBox.orientation = LinearLayout.VERTICAL
         mine.addView(reportsBox)
+        mine.addView(flatButton("🌍   Sprawdź na mapie i wyślij do OSM") {
+            startActivity(Intent(this, ReviewActivity::class.java))
+        })
         mine.addView(flatButton("💾   Eksportuj do pliku (GPX + OSM)") { exportReports() })
 
         // Ustawienia
@@ -298,6 +304,36 @@ class MainActivity : Activity() {
             if (checked) askOverlayPermission()
         }
         set.addView(osw)
+        // Konto OSM
+        val osmTitle = text("Konto OpenStreetMap", 15.5f, TEXT, bold = true)
+        osmTitle.layoutParams = lp(12)
+        set.addView(osmTitle)
+        osmStatusTv = text("", 13.5f, MUTED)
+        set.addView(osmStatusTv)
+        val cid = EditText(this)
+        cid.hint = "Client ID (wklej z openstreetmap.org)"
+        cid.setText(OsmApi.clientId(this))
+        cid.setTextColor(TEXT)
+        cid.setHintTextColor(MUTED)
+        cid.textSize = 14f
+        cid.isSingleLine = true
+        cid.layoutParams = lp(6)
+        set.addView(cid)
+        set.addView(flatButton("💾   Zapisz Client ID") {
+            OsmApi.setClientId(this, cid.text.toString())
+            Toast.makeText(this, "Zapisano", Toast.LENGTH_SHORT).show()
+            refreshOsm()
+        })
+        osmLoginBtn = flatButton("🔑   Zaloguj do OSM") {
+            if (OsmApi.loggedIn(this)) { OsmApi.logout(this); refreshOsm() }
+            else {
+                OsmApi.setClientId(this, cid.text.toString())
+                OsmApi.startLogin(this)
+            }
+        }
+        set.addView(osmLoginBtn)
+        refreshOsm()
+
         set.addView(flatButton("🔊   Test dźwięku") { testSound() })
         set.addView(flatButton("🔋   Wyłącz oszczędzanie baterii") { askBattery() })
         val note = text(
@@ -320,6 +356,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (::osmStatusTv.isInitialized) refreshOsm()
         reportsSignature = ""
         handler.post(ticker)
     }
@@ -382,7 +419,7 @@ class MainActivity : Activity() {
 
     private fun refreshReports() {
         val mine = Reports.all(this).sortedByDescending { it.time }
-        val sig = mine.joinToString(",") { "${it.id}:${it.maxspeed}" }
+        val sig = mine.joinToString(",") { "${it.id}:${it.maxspeed}:${it.status}:${it.lat}" }
         if (sig == reportsSignature) return
         reportsSignature = sig
 
@@ -415,7 +452,8 @@ class MainActivity : Activity() {
             val clp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             clp.leftMargin = dp(12)
             col.layoutParams = clp
-            col.addView(text(fmt.format(Date(r.time)) + "   " + (if (r.source == "głos") "🎤" else "👆"), 15f, TEXT, bold = true))
+            val st = when (r.status) { "ok" -> "   ✓ do wysłania"; "sent" -> "   ☁ w OSM"; else -> "" }
+            col.addView(text(fmt.format(Date(r.time)) + "   " + (if (r.source == "głos") "🎤" else "👆") + st, 15f, TEXT, bold = true))
             col.addView(text(String.format(Locale.US, "%.5f, %.5f", r.lat, r.lon), 12.5f, MUTED))
             row.addView(col)
 
@@ -429,6 +467,17 @@ class MainActivity : Activity() {
             more.layoutParams = lp(6)
             reportsBox.addView(more)
         }
+    }
+
+    private fun refreshOsm() {
+        val user = OsmApi.userName(this)
+        osmStatusTv.text = when {
+            OsmApi.loggedIn(this) -> "✓ Zalogowano" + (if (user.isNotBlank()) " jako $user" else "")
+            OsmApi.clientId(this).isBlank() -> "Brak Client ID – zarejestruj aplikację na openstreetmap.org " +
+                    "(adres przekierowania: ${OsmApi.REDIRECT})"
+            else -> "Nie zalogowano"
+        }
+        osmLoginBtn.text = if (OsmApi.loggedIn(this)) "🚪   Wyloguj z OSM" else "🔑   Zaloguj do OSM"
     }
 
     private fun voiceText(): String {
@@ -504,8 +553,7 @@ class MainActivity : Activity() {
             .setTitle("Ograniczenie przy fotoradarze")
             .setItems(opts) { _, which ->
                 val v = opts[which].toIntOrNull()
-                Reports.remove(this, r.id)
-                Reports.add(this, r.copy(maxspeed = v))
+                Reports.update(this, r.copy(maxspeed = v))
             }
             .setNegativeButton("Anuluj", null)
             .show()

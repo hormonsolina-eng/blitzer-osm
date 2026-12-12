@@ -17,7 +17,9 @@ data class Report(
     val bearing: Double,
     val maxspeed: Int?,
     val time: Long,
-    val source: String
+    val source: String,
+    /** new = do sprawdzenia, ok = zatwierdzony, sent = wysłany do OSM */
+    val status: String = "new"
 )
 
 /** Odcinek drogi z OSM. */
