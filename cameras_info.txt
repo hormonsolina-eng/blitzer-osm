@@ -1,0 +1,1 @@
+Baza z 2026-12-12: DE: 5761 (OSM + 565 MapAtlas), PL: 991 (OSM + 365 MapAtlas), CZ: 1588 (OSM + 241 MapAtlas), AT: 1912 (OSM + 479 MapAtlas), NL: 1294 (OSM + 393 MapAtlas), FR: 4917 (OSM + 969 MapAtlas)
